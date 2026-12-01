@@ -372,3 +372,34 @@ func Test⟨Add⟩(t *testing.T) {
 ;; ターミナルで打つ
 go mod init ⟨example.com/myapp⟩
 go get ⟨github.com/some/lib⟩
+
+@ 読み込み（import）
+## パッケージを読み込む | import 読み込み パッケージ
+import "⟨fmt⟩"
+
+## いくつも読み込む | import かっこ 複数
+import (
+    "⟨fmt⟩"
+    "⟨os⟩"
+    "⟨strings⟩"
+)
+
+## 別名をつけて読み込む | import 別名 alias
+import ⟨str⟩ "⟨strings⟩"
+
+## 使わないけど読み込む（_） | import _ 空白 副作用
+import _ "⟨image/png⟩"
+
+## 外のパッケージを読み込む | go get github 外部 モジュール
+import "⟨github.com/user/repo/pkg⟩"
+
+## 自分のパッケージを読み込む | 自作 パッケージ go.mod モジュール
+// go.mod の module が example.com/myapp で、mylib フォルダがあるとき
+import "⟨example.com/myapp/mylib⟩"
+
+## 外から使えるようにする（大文字で始める） | 公開 大文字 export
+func ⟨Hello⟩() string { // 大文字なので外から使える
+    return "こんにちは"
+}
+
+func ⟨helper⟩() {} // 小文字なのでパッケージの中だけ

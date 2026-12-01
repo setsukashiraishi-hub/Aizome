@@ -37,9 +37,13 @@ export function parseDictText(text: string): DictEntry[] {
   return out;
 }
 
-/** 分類の順（最初に出てきた順）にまとめ直す。同じ分類の中の順番はそのまま */
+/** 「読み込み（import）」などの分類は、目次のいちばん上に出す（まず書くものなので） */
+const FIRST = (cat: string) => cat.startsWith("読み込み");
+
+/** 分類の順（最初に出てきた順。読み込みはいちばん上）にまとめ直す。同じ分類の中の順番はそのまま */
 export function groupByCategory(entries: DictEntry[]): DictEntry[] {
   const order = new Map<string, number>();
+  for (const e of entries) if (FIRST(e[0]) && !order.has(e[0])) order.set(e[0], order.size);
   for (const e of entries) if (!order.has(e[0])) order.set(e[0], order.size);
   return entries
     .map((e, i) => [e, i] as const)

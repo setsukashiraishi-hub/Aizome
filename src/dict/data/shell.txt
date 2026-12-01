@@ -311,3 +311,24 @@ node_modules/
 ## 版に名前をつける（タグ） | git tag タグ 版
 git tag ⟨v1.0.0⟩
 git push origin ⟨v1.0.0⟩
+
+@ 読み込み
+## ほかのスクリプトを読み込む（シェル） | source . 読み込み 別ファイル
+source ⟨./lib.sh⟩
+
+## ほかのスクリプトを読み込む（PowerShell） | ドットソース . 読み込み ps1
+. ⟨.\lib.ps1⟩
+
+## モジュールを入れる・読み込む（PowerShell） | Install-Module Import-Module モジュール
+Install-Module ⟨PSReadLine⟩ -Scope CurrentUser
+Import-Module ⟨PSReadLine⟩
+
+## requirements.txt からまとめて入れる | requirements pip まとめて
+pip install -r requirements.txt
+
+## 入っている Python のライブラリ一覧 | pip list freeze 一覧
+pip list
+pip freeze > requirements.txt
+
+## npm のパッケージを入れる | npm install パッケージ
+npm install ⟨express⟩

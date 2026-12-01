@@ -417,3 +417,33 @@ while (!⟨q⟩.empty()) {
         ⟨q⟩.push(nv);
     }
 }
+
+@ 読み込み（#include）
+## 標準のヘッダーを読み込む | include 読み込み ヘッダー
+#include <⟨iostream⟩>
+
+## よく使うヘッダー | include 一覧 よく使う vector string algorithm
+#include <iostream>   // cout・cin
+#include <string>     // string
+#include <vector>     // vector
+#include <algorithm>  // sort・reverse
+#include <map>        // map
+#include <cmath>      // sqrt・pow
+#include <numeric>    // accumulate
+
+## 自分で作ったヘッダーを読み込む | include " " 自作 ヘッダー
+#include "⟨mylib.hpp⟩"
+
+## 2 回読み込まれないようにする | pragma once インクルードガード
+#pragma once
+
+## 名前空間の一部だけ省く（using） | using 名前空間 std 一部
+using std::cout;
+using std::vector;
+
+## 自分の名前空間を作る | namespace 名前空間 自作
+namespace ⟨mylib⟩ {
+int ⟨add⟩(int a, int b) { return a + b; }
+}
+
+int ⟨x⟩ = ⟨mylib⟩::⟨add⟩(1, 2);

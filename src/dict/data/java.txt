@@ -340,3 +340,30 @@ import java.util.*;
 import java.util.stream.*;
 import java.io.*;
 import java.nio.file.*;
+
+@ 読み込み（import）
+## クラスを読み込む（import） | import 読み込み クラス
+import java.util.⟨ArrayList⟩;
+
+## パッケージの中を全部読み込む（*） | import * 全部 ワイルドカード
+import java.util.*;
+
+## static なものを読み込む（import static） | import static 省略 Math
+import static java.lang.Math.*;
+
+double ⟨r⟩ = sqrt(⟨16⟩);
+
+## 自分のパッケージを決める・読み込む | package 自作 パッケージ
+package ⟨com.example.game⟩;
+
+import ⟨com.example.util⟩.⟨Helper⟩;
+
+## よく使う import（1 つずつ書く） | import 一覧 よく使う
+import java.util.Scanner;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.HashMap;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;

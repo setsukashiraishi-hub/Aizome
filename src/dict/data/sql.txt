@@ -193,3 +193,14 @@ import sqlite3
 for ⟨row⟩ in ⟨cur⟩:
     print(⟨row⟩)
 ⟨con⟩.close()
+
+@ 読み込み
+## SQL ファイルを読み込んで実行（SQLite） | .read 読み込み ファイル 実行
+.read ⟨schema.sql⟩
+
+## 別のデータベースをつなぐ（SQLite） | ATTACH データベース 読み込み
+ATTACH DATABASE '⟨other.db⟩' AS ⟨other⟩;
+
+## CSV を読み込む（SQLite） | .import CSV 読み込み
+.mode csv
+.import ⟨data.csv⟩ ⟨users⟩

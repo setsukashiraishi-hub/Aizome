@@ -834,3 +834,58 @@ useEffect(() => {
 
 ## 入力欄と値をつなぐ | input value onChange フォーム React
 <input value={⟨text⟩} onChange={(e) => ⟨setText⟩(e.target.value)} />
+
+@ 読み込み（import）
+## 名前を指定して読み込む（import { }） | import 読み込み 名前つき named
+import { ⟨add⟩, ⟨sub⟩ } from "./⟨math.js⟩";
+
+## 書き出す（export） | export 書き出し 公開 モジュール
+export function ⟨add⟩(a, b) {
+    return a + b;
+}
+export const ⟨PI⟩ = 3.14;
+
+## 1 つだけ書き出す・読み込む（default） | export default import 既定
+// math.js
+export default function ⟨add⟩(a, b) {
+    return a + b;
+}
+// 使う側：import ⟨add⟩ from "./math.js";
+
+## 別名をつけて読み込む（as） | import as 別名
+import { ⟨add⟩ as ⟨plus⟩ } from "./⟨math.js⟩";
+
+## 全部まとめて読み込む（* as） | import * as 全部 まとめて
+import * as ⟨math⟩ from "./⟨math.js⟩";
+
+⟨math⟩.⟨add⟩(1, 2);
+
+## 必要になったときに読み込む（import()） | 動的 import 遅延 あとで
+const ⟨mod⟩ = await import("./⟨heavy.js⟩");
+
+## npm のパッケージを読み込む | npm パッケージ node_modules
+import ⟨express⟩ from "⟨express⟩";
+
+## Node.js の機能を読み込む | node: fs path 標準 Node.js
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+## 古い書き方で読み込む（require） | require CommonJS module.exports
+const ⟨fs⟩ = require("⟨fs⟩");
+module.exports = { ⟨add⟩ };
+
+## JSON ファイルを読み込む | import JSON with type
+import ⟨data⟩ from "./⟨data.json⟩" with { type: "json" };
+
+## ブラウザで CDN から読み込む | CDN esm.sh jsdelivr ブラウザ
+import ⟨confetti⟩ from "https://esm.sh/⟨canvas-confetti⟩";
+
+## 型だけ読み込む（TypeScript） | import type TypeScript 型
+import type { ⟨User⟩ } from "./⟨types⟩";
+
+## 読み込み・書き出しをまとめ直す（re-export） | export from まとめ index
+export { ⟨add⟩ } from "./⟨math.js⟩";
+export * from "./⟨utils.js⟩";
+
+## このファイルの場所（import.meta） | import.meta url dirname 場所
+const ⟨here⟩ = new URL(".", import.meta.url);

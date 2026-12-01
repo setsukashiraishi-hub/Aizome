@@ -1466,3 +1466,130 @@ from PIL import Image
 
 ⟨img⟩ = Image.open("⟨in.jpg⟩")
 ⟨img⟩.resize((⟨200⟩, ⟨200⟩)).save("⟨out.jpg⟩")
+
+@ 読み込み（import）
+## モジュールを読み込む（import） | import 読み込み モジュール ライブラリ
+import ⟨math⟩
+
+print(⟨math⟩.⟨sqrt(16)⟩)
+
+## 中の一部だけ読み込む（from 〜 import） | from import 一部 読み込み
+from ⟨math⟩ import ⟨sqrt⟩, ⟨pi⟩
+
+print(⟨sqrt⟩(16), ⟨pi⟩)
+
+## 短い名前をつけて読み込む（as） | import as 別名 短い名前
+import ⟨numpy⟩ as ⟨np⟩
+
+## 中の一部に別名をつける | from import as 別名
+from ⟨datetime⟩ import ⟨datetime⟩ as ⟨dt⟩
+
+## 中身を全部読み込む（おすすめしない） | from import * 全部 ワイルドカード
+from ⟨math⟩ import *
+
+## 何行かに分けて読み込む | import かっこ 複数行 たくさん
+from ⟨os.path⟩ import (
+    ⟨join⟩,
+    ⟨exists⟩,
+)
+
+## 自分で作ったファイルを読み込む | 自作 モジュール 自分のファイル 別ファイル import
+# 同じフォルダに mylib.py があるとき
+import ⟨mylib⟩
+
+⟨mylib⟩.⟨hello⟩()
+
+## 自分のファイルの関数を読み込む | 自作 from import 関数 別ファイル
+# 同じフォルダに mylib.py があり、その中に def hello(): があるとき
+from ⟨mylib⟩ import ⟨hello⟩
+
+⟨hello⟩()
+
+## フォルダの中のファイルを読み込む（パッケージ） | パッケージ フォルダ __init__ ドット
+# mypkg フォルダの中に tools.py があるとき
+from ⟨mypkg⟩ import ⟨tools⟩
+from ⟨mypkg⟩.⟨tools⟩ import ⟨hello⟩
+
+## 同じパッケージの中から読み込む（相対 import） | 相対 import . .. パッケージ
+from . import ⟨tools⟩
+from .⟨tools⟩ import ⟨hello⟩
+
+## 読み込まれたときは動かさない（if __name__） | __name__ __main__ 直接 実行 読み込み
+def main():
+    ⟨⟩
+
+if __name__ == "__main__":
+    main()
+
+## 入っていないときに知らせる | ImportError ModuleNotFoundError ない pip
+try:
+    import ⟨requests⟩
+except ModuleNotFoundError:
+    print("pip install ⟨requests⟩ をしてください")
+
+## 入っていればそれを使う（なければ代わり） | ImportError 代わり あれば
+try:
+    import ⟨ujson⟩ as json
+except ImportError:
+    import json
+
+## 名前（文字列）で読み込む | importlib 動的 文字列 読み込み
+import importlib
+
+⟨mod⟩ = importlib.import_module("⟨math⟩")
+
+## 書き換えたファイルを読み込み直す | importlib reload 読み直し
+import importlib
+
+importlib.reload(⟨mylib⟩)
+
+## 読み込んだものの中身を調べる | dir help 中身 一覧 調べる
+import ⟨math⟩
+
+print(dir(⟨math⟩))
+help(⟨math⟩.⟨sqrt⟩)
+
+## 読み込んだファイルの場所 | __file__ 場所 どこ モジュール
+import ⟨random⟩
+
+print(⟨random⟩.__file__)
+
+## 読み込む場所をふやす（sys.path） | sys.path 場所 追加 見つからない
+import sys
+
+sys.path.append("⟨../lib⟩")
+import ⟨mylib⟩
+
+## 型ヒントのためだけに読み込む | TYPE_CHECKING 型 循環
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ⟨mylib⟩ import ⟨Player⟩
+
+## 入っているライブラリの版を調べる | version バージョン 版 __version__
+import ⟨pandas⟩
+
+print(⟨pandas⟩.__version__)
+
+## よく使う標準ライブラリ（入れなくても使える） | 標準ライブラリ 一覧 よく使う
+import math        # 計算（sqrt, pi など）
+import random      # 乱数
+import time        # 待つ・時間を計る
+import datetime    # 日付・時刻
+import os          # OS・環境変数
+import sys         # Python 自身・引数
+import json        # JSON
+import csv         # CSV
+import re          # 正規表現
+from pathlib import Path          # ファイルの場所
+from collections import Counter   # 数える
+
+## よく使う外のライブラリ（pip install が必要） | pip 外部 ライブラリ 一覧 インストール
+import requests                  # Web から取る（pip install requests）
+from bs4 import BeautifulSoup    # HTML を読む（pip install beautifulsoup4）
+import numpy as np               # 配列の計算（pip install numpy）
+import pandas as pd              # 表のデータ（pip install pandas）
+import matplotlib.pyplot as plt  # グラフ（pip install matplotlib）
+from PIL import Image            # 画像（pip install pillow）
+import pygame                    # ゲーム（pip install pygame）
+import pyttsx3                   # 読み上げ（pip install pyttsx3）

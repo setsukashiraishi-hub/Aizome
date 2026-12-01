@@ -327,3 +327,33 @@ putchar('\n');
 #include <assert.h>
 
 assert(⟨x⟩ > 0);
+
+@ 読み込み（#include）
+## 標準のヘッダーを読み込む | include 読み込み ヘッダー < >
+#include <⟨stdio.h⟩>
+
+## 自分で作ったヘッダーを読み込む | include " " 自作 ヘッダー
+#include "⟨mylib.h⟩"
+
+## よく使うヘッダー | include 一覧 よく使う stdio stdlib string math
+#include <stdio.h>   // printf・scanf
+#include <stdlib.h>  // malloc・rand・exit
+#include <string.h>  // strlen・strcpy
+#include <math.h>    // sqrt・pow
+#include <time.h>    // time・clock
+#include <ctype.h>   // isdigit・toupper
+#include <stdbool.h> // bool
+
+## 2 回読み込まれないようにする（インクルードガード） | インクルードガード pragma once ifndef
+#ifndef ⟨MYLIB_H⟩
+#define ⟨MYLIB_H⟩
+
+int ⟨add⟩(int a, int b);
+
+#endif
+
+## 自分のヘッダーとソースに分ける | ヘッダー 分割 .h .c 別ファイル
+// mylib.h に「int add(int a, int b);」、mylib.c に中身を書いて、main.c で #include "mylib.h"
+int ⟨add⟩(int a, int b) {
+    return a + b;
+}

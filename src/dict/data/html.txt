@@ -233,3 +233,22 @@
 
 ## 吹き出しの説明（title） | title ツールチップ 説明
 <abbr title="⟨HyperText Markup Language⟩">⟨HTML⟩</abbr>
+
+@ 読み込み
+## JavaScript をモジュールとして読み込む | script type module import ES
+<script type="module" src="⟨main.js⟩"></script>
+
+## import の行き先を決める（import map） | importmap import 行き先 CDN
+<script type="importmap">
+{
+    "imports": {
+        "⟨vue⟩": "⟨https://esm.sh/vue@3⟩"
+    }
+}
+</script>
+
+## CDN からライブラリを読み込む | CDN script ライブラリ 外部
+<script src="⟨https://cdn.jsdelivr.net/npm/chart.js⟩"></script>
+
+## 先に読み込んでおく（preload） | preload 先読み 速く
+<link rel="preload" href="⟨font.woff2⟩" as="font" type="font/woff2" crossorigin>

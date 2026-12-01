@@ -842,3 +842,35 @@ if (Random.value < ⟨0.3f⟩)  // 30%
 {
     ⟨⟩
 }
+
+@ 読み込み（using）
+## 名前空間を読み込む（using） | using 読み込み 名前空間 import
+using ⟨System.Collections.Generic⟩;
+
+## Unity でよく使う using | using Unity UnityEngine 一覧
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+using UnityEngine.SceneManagement;
+using TMPro;
+
+## クラス名を書かずに使う（using static） | using static 省略 Math
+using static System.Math;
+
+double ⟨r⟩ = Sqrt(⟨16⟩);
+
+## 別名をつける（using =） | using 別名 alias 衝突
+using ⟨Random⟩ = UnityEngine.Random;
+
+## 全部のファイルで読み込む（global using） | global using 全体
+global using ⟨System.Linq⟩;
+
+## 自分の名前空間を作る | namespace 名前空間 自作
+namespace ⟨MyGame⟩
+{
+    public class ⟨Player⟩ { }
+}
+
+## 自分の名前空間を使う | using 自作 名前空間
+using ⟨MyGame⟩;

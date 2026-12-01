@@ -425,3 +425,13 @@ input[type="⟨text⟩"] {
 .⟨box⟩ {
     color: ⟨red⟩ !important;
 }
+
+@ 読み込み
+## ほかの CSS ファイルを読み込む（@import） | import 読み込み CSS 別ファイル
+@import url("⟨base.css⟩");
+
+## フォントファイルを読み込む（@font-face） | font-face フォント 読み込み 自作
+@font-face {
+    font-family: "⟨MyFont⟩";
+    src: url("⟨myfont.woff2⟩") format("woff2");
+}
