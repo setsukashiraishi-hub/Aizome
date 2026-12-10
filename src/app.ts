@@ -64,6 +64,7 @@ import { ENCODINGS, encodingById, encodingLabel } from "./core/encodings";
 import { INPUT_WRAPPER_PY, presetCount, type InputPreset } from "./run/inputs";
 import { editInputPreset } from "./ui/inputPresets";
 import { hashText } from "./ai/infer";
+import { withGoStdinFix } from "./run/goStdin";
 import { instrument, parseTraceLog, splitLineOutputs, traceLangOf, type TraceLang } from "./run/instrument";
 import { TRACER_PY, busiestLine, enclosingLoops, formatTrace, loopPositions, stepLoop, stepTimes, type TraceResult } from "./run/trace";
 import { inferBusy, onInferBusy } from "./editor/inferState";
@@ -1626,10 +1627,12 @@ export class App {
   }
 
   /** 実行が終わったあとに一時的なコピーを消すコマンド */
-  private cleanupCommand(path?: string): string {
-    if (!path) return "";
-    if (this.sys.os === "windows") return `; Remove-Item -LiteralPath "${path.replace(/[`$"]/g, (ch) => "`" + ch)}" -ErrorAction SilentlyContinue`;
-    return `; rm -f '${path.replace(/'/g, "'\\''")}'`;
+  /** 実行のあとで消す一時的なファイル・フォルダ（いくつかあるときは改行で区切る） */
+  private cleanupCommand(paths?: string): string {
+    const list = (paths ?? "").split("\n").filter(Boolean);
+    if (!list.length) return "";
+    if (this.sys.os === "windows") return list.map((p) => `; Remove-Item -LiteralPath "${p.replace(/[`$"]/g, (ch) => "`" + ch)}" -Recurse -Force -ErrorAction SilentlyContinue`).join("");
+    return list.map((p) => `; rm -rf '${p.replace(/'/g, "'\\''")}'`).join("");
   }
 
   async runActive() {
@@ -1945,8 +1948,16 @@ export class App {
       toast(t("run.noConfig", { name: basename(path) }), "warn", 6000);
       return;
     }
-    let cmd = expandCommand(config, path, this.root ?? "", this.sys.os, overrides);
     const win = this.sys.os === "windows";
+    // Go（Windows）：Enter の改行（\r\n）で入力が飛ばされないように、直したコピーを一時的な場所で動かす
+    if (win && config.id === "go") {
+      const fixed = await this.goRunCopy(overrides?.file ?? path);
+      if (fixed) {
+        overrides = { ...(overrides ?? { fileDir: dirname(path) }), file: fixed.file, fileBase: fixed.file, fileNoExt: stripExt(fixed.file) };
+        cleanup = [cleanup, fixed.dir].filter(Boolean).join("\n");
+      }
+    }
+    let cmd = expandCommand(config, path, this.root ?? "", this.sys.os, overrides);
     if (inputsFile && config.id === "python") {
       // 入力の登録：input() に登録した値を順に入れる小さな仕組みを通して実行する
       const wrapper = join(join(this.sys.home, ".aizome"), "input_wrapper.py");
@@ -2026,6 +2037,21 @@ export class App {
       return null;
     }
     return prefix;
+  }
+
+  /** Go の入力の直し（goStdin.ts）を入れたコピーを、同じ名前で一時的なフォルダに作る。直す必要がなければ null */
+  private async goRunCopy(file: string): Promise<{ file: string; dir: string } | null> {
+    try {
+      const fixed = withGoStdinFix(await fs.readFile(file));
+      if (!fixed) return null;
+      const dir = join(join(join(this.sys.home, ".aizome"), "go-run"), String(Date.now()));
+      await fs.createDir(dir);
+      const copy = join(dir, basename(file).replace(/\.aizome-run(?=\.go$)/, ""));
+      await fs.writeFile(copy, fixed);
+      return { file: copy, dir };
+    } catch {
+      return null; // 直せないときは、そのまま動かす
+    }
   }
 
   /** ビルド：言語に合わせて、実行ファイル（.exe・.jar など）を「build」フォルダに作る */
