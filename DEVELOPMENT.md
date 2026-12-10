@@ -54,6 +54,15 @@ Windows でビルドするときは、先に PowerShell で `./scripts/fetch-con
 
 裏で動かす部分は「自分のコードで、うっかりファイルを消したり書いたりしない」ためのものです。わざと抜けようとするコードを完全に止めるものではありません。
 
+## C# の実行（src/run/csProject.ts）
+
+C# は `dotnet run ファイル.cs` ではなく、`~/.aizome/cs-run/<ファイル名>-<印>/run.csproj` に「そのファイルだけを入れたプロジェクト」を作り、`dotnet run --project` で動かします。
+
+- .NET 8・9 の SDK でも動きます（`dotnet run ファイル.cs` は .NET 10 から）。版は `$(BundledNETCoreAppTargetFrameworkVersion)` で、入っている SDK に合わせます
+- `System.Windows.Forms` を使うと Windows フォーム、`System.Windows.Controls` などを使うと WPF のプロジェクトにします
+- ファイルは元の場所のまま読ませるので、エラーのファイル名・行番号はそのままです
+- `#:package` などの .NET 10 のファイルの書き方を使っているときは、今までどおり `dotnet run ファイル.cs` で動かします
+
 ## Go を Windows で動かすときの入力（src/run/goStdin.ts）
 
 Windows のターミナルでは Enter の改行が「\r\n」で届くため、Go の `fmt.Scanf` などで 2 つ目の入力が飛ばされます（0 や空のまま進む）。そこで Windows の Go の実行（▶ と「値を見る」）では、ファイルの最後に「入力から \r を取りのぞく init()」を足したコピーを `~/.aizome/go-run/` に作って動かし、終わったら消します。足すのは最後と import の行の中だけなので、エラーの行番号は変わりません。標準ライブラリ以外を import しているプログラムは、別の場所では動かないので直しません。

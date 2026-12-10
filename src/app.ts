@@ -65,6 +65,7 @@ import { INPUT_WRAPPER_PY, presetCount, type InputPreset } from "./run/inputs";
 import { editInputPreset } from "./ui/inputPresets";
 import { hashText } from "./ai/infer";
 import { withGoStdinFix } from "./run/goStdin";
+import { csKind, csProjectDirName, csProjectXml, usesFileDirectives } from "./run/csProject";
 import { instrument, parseTraceLog, splitLineOutputs, traceLangOf, type TraceLang } from "./run/instrument";
 import { TRACER_PY, busiestLine, enclosingLoops, formatTrace, loopPositions, stepLoop, stepTimes, type TraceResult } from "./run/trace";
 import { inferBusy, onInferBusy } from "./editor/inferState";
@@ -1958,6 +1959,16 @@ export class App {
       }
     }
     let cmd = expandCommand(config, path, this.root ?? "", this.sys.os, overrides);
+    // C#：そのファイルだけのプロジェクトを作って動かす（.NET 8・9 でも、Windows フォーム・WPF でも動くように）
+    if (config.id === "csharp") {
+      const proj = await this.csRunProject(overrides?.file ?? path);
+      if (proj) {
+        const q = (p: string) => (win ? `"${p.replace(/[`$"]/g, (ch) => "`" + ch)}"` : `"${p.replace(/(["$`\\])/g, "\\$1")}"`);
+        const dir = overrides?.fileDir ?? dirname(path);
+        const dirPart = dir && dir !== "." ? (win ? `Set-Location ${q(dir)}; ` : `cd ${q(dir)} && `) : "";
+        cmd = `${dirPart}dotnet run --project ${q(proj)}`;
+      }
+    }
     if (inputsFile && config.id === "python") {
       // 入力の登録：input() に登録した値を順に入れる小さな仕組みを通して実行する
       const wrapper = join(join(this.sys.home, ".aizome"), "input_wrapper.py");
@@ -2037,6 +2048,25 @@ export class App {
       return null;
     }
     return prefix;
+  }
+
+  /** C# を動かすための小さなプロジェクト（csProject.ts）を ~/.aizome/cs-run/ に作る。作らないときは null */
+  private async csRunProject(file: string): Promise<string | null> {
+    try {
+      const src = await fs.readFile(file);
+      if (usesFileDirectives(src)) return null; // .NET 10 のファイルのままの書き方はそのまま
+      const stem = stripExt(basename(file)).replace(/\.aizome-run$/, "");
+      const dir = join(join(join(this.sys.home, ".aizome"), "cs-run"), csProjectDirName(file, stem));
+      await fs.createDir(dir).catch(() => {});
+      const proj = join(dir, "run.csproj");
+      const xml = csProjectXml(file, stem, csKind(src));
+      // 中身が同じなら書き直さない（書き直すと毎回ビルドし直しになる）
+      const old = await fs.readFile(proj).catch(() => "");
+      if (old !== xml) await fs.writeFile(proj, xml);
+      return proj;
+    } catch {
+      return null;
+    }
   }
 
   /** Go の入力の直し（goStdin.ts）を入れたコピーを、同じ名前で一時的なフォルダに作る。直す必要がなければ null */
