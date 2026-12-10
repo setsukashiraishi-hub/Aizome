@@ -62,6 +62,7 @@ C# は `dotnet run ファイル.cs` ではなく、`~/.aizome/cs-run/<ファイ�
 - `System.Windows.Forms` を使うと Windows フォーム、`System.Windows.Controls` などを使うと WPF のプロジェクトにします
 - ファイルは元の場所のまま読ませるので、エラーのファイル名・行番号はそのままです
 - `#:package` などの .NET 10 のファイルの書き方を使っているときは、今までどおり `dotnet run ファイル.cs` で動かします
+- .NET の SDK がない（ランタイムだけ、または何もない）ときは、Windows に入っている `csc.exe`（.NET Framework 4 の C# コンパイラー。C# 5 まで）でコンパイルして `.exe` を動かします。設定の「C# の動かし方」で、自動・dotnet・csc を選べます
 
 ## Go を Windows で動かすときの入力（src/run/goStdin.ts）
 

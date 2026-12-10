@@ -326,6 +326,15 @@ function sections(): Section[] {
         ),
         row(t("feat.run_findPython"), toggle("run.findPython"), t("feat.run_findPython.help"), true),
         row(t("feat.pythonPath"), pythonPathControl(), t("feat.pythonPath.help")),
+        row(
+          t("feat.csharp"),
+          select("run.csharp", [
+            { value: "auto", label: t("feat.csharp.auto") },
+            { value: "dotnet", label: t("feat.csharp.dotnet") },
+            { value: "csc", label: t("feat.csharp.csc") },
+          ]),
+          t("feat.csharp.help"),
+        ),
         row(t("feat.run_showFinished"), toggle("run.showFinished"), undefined, true),
         row(t("feat.showTime"), toggle("run.showTime"), undefined, true),
         row(t("feat.watch"), toggle("run.watch"), t("feat.watch.help"), true),

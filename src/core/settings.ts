@@ -70,6 +70,7 @@ export interface Settings {
   "run.cwd": "file" | "workspace" | "terminal";
   /** Python を実行するとき、本物の Python を探して使う（Store 案内用の仮の python を避ける） */
   "run.findPython": boolean;
+  "run.csharp": "auto" | "dotnet" | "csc";
   /** 使う python.exe の場所（空なら自動で探す） */
   "run.pythonPath": string;
   /** 実行の最後に「終了しました（終了コード）」を出す */
@@ -218,6 +219,7 @@ export const defaults: Settings = {
   "editor.sideView": "explain",
   "run.cwd": "file",
   "run.findPython": true,
+  "run.csharp": "auto",
   "run.pythonPath": "",
   "run.showFinished": true,
   "run.showTime": true,

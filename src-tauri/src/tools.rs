@@ -106,6 +106,11 @@ fn common_dirs() -> Vec<PathBuf> {
             v.push(pf.join("LLVM").join("bin"));
             v.push(pf.join("mingw64").join("bin"));
         }
+        // Windows に最初から入っている C# コンパイラー（csc.exe、.NET Framework 4）
+        if let Some(win) = env("WINDIR").or_else(|| env("SystemRoot")) {
+            v.push(win.join("Microsoft.NET").join("Framework64").join("v4.0.30319"));
+            v.push(win.join("Microsoft.NET").join("Framework").join("v4.0.30319"));
+        }
         for d in ["C:\\msys64\\ucrt64\\bin", "C:\\msys64\\mingw64\\bin", "C:\\MinGW\\bin", "C:\\mingw64\\bin", "C:\\TDM-GCC-64\\bin", "C:\\Go\\bin"] {
             v.push(PathBuf::from(d));
         }

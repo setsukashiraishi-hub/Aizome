@@ -1959,14 +1959,26 @@ export class App {
       }
     }
     let cmd = expandCommand(config, path, this.root ?? "", this.sys.os, overrides);
-    // C#：そのファイルだけのプロジェクトを作って動かす（.NET 8・9 でも、Windows フォーム・WPF でも動くように）
+    // C#：dotnet の SDK があれば「そのファイルだけのプロジェクト」で、なければ Windows の csc で動かす
+    let skipToolCheck = false;
     if (config.id === "csharp") {
-      const proj = await this.csRunProject(overrides?.file ?? path);
-      if (proj) {
-        const q = (p: string) => (win ? `"${p.replace(/[`$"]/g, (ch) => "`" + ch)}"` : `"${p.replace(/(["$`\\])/g, "\\$1")}"`);
-        const dir = overrides?.fileDir ?? dirname(path);
-        const dirPart = dir && dir !== "." ? (win ? `Set-Location ${q(dir)}; ` : `cd ${q(dir)} && `) : "";
-        cmd = `${dirPart}dotnet run --project ${q(proj)}`;
+      const q = (p: string) => (win ? `"${p.replace(/[`$"]/g, (ch) => "`" + ch)}"` : `"${p.replace(/(["$`\\])/g, "\\$1")}"`);
+      const dir = overrides?.fileDir ?? dirname(path);
+      const dirPart = dir && dir !== "." ? (win ? `Set-Location ${q(dir)}; ` : `cd ${q(dir)} && `) : "";
+      const plan = await this.csharpPlan(overrides?.file ?? path);
+      if (plan?.kind === "dotnet") {
+        cmd = `${dirPart}dotnet run --project ${q(plan.proj)}`;
+      } else if (plan?.kind === "csc") {
+        // csc でコンパイルして、できた .exe を動かす（エラーがあれば動かさない）
+        // WPF の部品は csc の場所の WPF フォルダにある
+        const wpf = plan.wpf ? `/lib:${q(join(dirname(plan.csc), "WPF"))} /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll` : "";
+        const args = ["/nologo", plan.utf8 ? "/codepage:65001" : "", plan.gui ? "/target:winexe" : "", wpf, `/out:${q(plan.exe)}`, q(plan.file)].filter(Boolean).join(" ");
+        cmd = win
+          ? `${dirPart}& ${q(plan.csc)} ${args}; if ($LASTEXITCODE -eq 0) { & ${q(plan.exe)} }`
+          : `${dirPart}${q(plan.csc)} ${args} && mono ${q(plan.exe)}`;
+        skipToolCheck = true;
+      } else if (plan === null) {
+        toast(t("run.csharpNone"), "warn", 6000);
       }
     }
     if (inputsFile && config.id === "python") {
@@ -1981,7 +1993,7 @@ export class App {
     }
     // go・gcc・dotnet などが入っているか（入っていなければ入れ方を案内。入れた直後で PATH にないときは足す）
     const tool = RUN_TOOLS[config.id];
-    if (tool && settings.get("run.checkTools")) {
+    if (tool && !skipToolCheck && settings.get("run.checkTools")) {
       const prefix = await this.ensureTools([tool]);
       if (prefix === null) return;
       cmd = prefix + cmd;
@@ -2050,22 +2062,58 @@ export class App {
     return prefix;
   }
 
-  /** C# を動かすための小さなプロジェクト（csProject.ts）を ~/.aizome/cs-run/ に作る。作らないときは null */
-  private async csRunProject(file: string): Promise<string | null> {
+  /**
+   * C# をどう動かすか決める。
+   * - dotnet：.NET SDK があれば、そのファイルだけの小さなプロジェクト（csProject.ts）を ~/.aizome/cs-run/ に作る
+   * - csc：SDK がなく、Windows の csc（.NET Framework のコンパイラー）があれば、それでコンパイルする
+   * undefined はいつもの書き方（dotnet run ファイル.cs）のまま、null は動かすものが見つからない
+   */
+  private async csharpPlan(
+    file: string,
+  ): Promise<{ kind: "dotnet"; proj: string } | { kind: "csc"; csc: string; exe: string; file: string; gui: boolean; wpf: boolean; utf8: boolean } | null | undefined> {
+    let src = "";
+    let encoding = "utf-8";
     try {
-      const src = await fs.readFile(file);
-      if (usesFileDirectives(src)) return null; // .NET 10 のファイルのままの書き方はそのまま
-      const stem = stripExt(basename(file)).replace(/\.aizome-run$/, "");
-      const dir = join(join(join(this.sys.home, ".aizome"), "cs-run"), csProjectDirName(file, stem));
-      await fs.createDir(dir).catch(() => {});
-      const proj = join(dir, "run.csproj");
-      const xml = csProjectXml(file, stem, csKind(src));
-      // 中身が同じなら書き直さない（書き直すと毎回ビルドし直しになる）
-      const old = await fs.readFile(proj).catch(() => "");
-      if (old !== xml) await fs.writeFile(proj, xml);
-      return proj;
+      const r = await fs.readFileEnc(file);
+      src = r.text;
+      encoding = r.encoding;
     } catch {
-      return null;
+      return undefined;
+    }
+    if (usesFileDirectives(src)) return undefined; // .NET 10 のファイルのままの書き方（#:package など）はそのまま
+    const stem = stripExt(basename(file)).replace(/\.aizome-run$/, "");
+    const dir = join(join(join(this.sys.home, ".aizome"), "cs-run"), csProjectDirName(file, stem));
+    const kind = csKind(src);
+    const mode = settings.get("run.csharp") ?? "auto";
+    const useDotnet = mode === "dotnet" || (mode === "auto" && (await this.hasDotnetSdk()));
+    if (useDotnet) {
+      try {
+        await fs.createDir(dir).catch(() => {});
+        const proj = join(dir, "run.csproj");
+        const xml = csProjectXml(file, stem, kind);
+        // 中身が同じなら書き直さない（書き直すと毎回ビルドし直しになる）
+        const old = await fs.readFile(proj).catch(() => "");
+        if (old !== xml) await fs.writeFile(proj, xml);
+        return { kind: "dotnet", proj };
+      } catch {
+        return undefined;
+      }
+    }
+    const csc = await tools.find(["csc"]).catch(() => null);
+    if (!csc) return mode === "csc" ? null : undefined; // 自動で csc もないときは、dotnet を入れる案内へ
+    await fs.createDir(dir).catch(() => {});
+    return { kind: "csc", csc: csc.path, exe: join(dir, (stem.replace(/[^\w.-]/g, "_") || "app") + ".exe"), file, gui: kind.winforms || kind.wpf, wpf: kind.wpf, utf8: /utf-?8/i.test(encoding) };
+  }
+
+  /** dotnet の SDK（ランタイムだけではなく）が入っているか */
+  private async hasDotnetSdk(): Promise<boolean> {
+    try {
+      const found = await tools.find(["dotnet"]);
+      if (!found) return false;
+      const r = await tools.capture(found.path, ["--list-sdks"], "", undefined, 8000);
+      return r.code === 0 && /\d+\.\d+/.test(r.stdout);
+    } catch {
+      return false;
     }
   }
 
