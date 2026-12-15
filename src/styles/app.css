@@ -1360,9 +1360,15 @@ button.status-item:hover {
 
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
+}
+
+/* ボタンが多いときは、文字を折り返さずに次の行へ */
+.modal-actions .btn {
+  white-space: nowrap;
 }
 
 /* ───────── 右クリックメニュー */
@@ -5324,6 +5330,9 @@ html.has-bg .pane-bar {
   font-size: 12px;
   color: var(--text-muted);
   word-break: break-all;
+}
+.customrun-preview li {
+  overflow-wrap: anywhere;
 }
 .customrun-preview {
   margin: 10px 0 4px;

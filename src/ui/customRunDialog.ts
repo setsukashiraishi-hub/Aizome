@@ -16,8 +16,8 @@ export interface CustomRunDialogOpts {
   recent: string[];
   autoRun: boolean;
   autoFix: boolean;
-  /** 入力に合わせて、下に出す説明（1 行ずつ） */
-  describe: (line: string, autoRun: boolean, autoFix: boolean) => string[];
+  /** 入力に合わせて、下に出す説明（1 行ずつ。道具を探すので、あとから届いてもよい） */
+  describe: (line: string, autoRun: boolean, autoFix: boolean) => string[] | Promise<string[]>;
 }
 
 export function customRunDialog(o: CustomRunDialogOpts): Promise<CustomRunChoice | null> {
@@ -42,8 +42,15 @@ export function customRunDialog(o: CustomRunDialogOpts): Promise<CustomRunChoice
     const run = check(t("customRun.autoRun"), o.autoRun);
     const fix = check(t("customRun.autoFix"), o.autoFix);
     const preview = h("ul", { class: "customrun-preview", "aria-live": "polite" });
+    // 説明は道具を探してから届くので、いちばん新しい入力の分だけ出す
+    let seq = 0;
     const update = () => {
-      preview.replaceChildren(...o.describe(input.value, run.box.checked, fix.box.checked).map((line) => h("li", {}, line)));
+      const mine = ++seq;
+      void Promise.resolve(o.describe(input.value, run.box.checked, fix.box.checked))
+        .then((lines) => {
+          if (mine === seq) preview.replaceChildren(...lines.map((line) => h("li", {}, line)));
+        })
+        .catch(() => {});
     };
     input.addEventListener("input", update);
     run.box.addEventListener("change", update);

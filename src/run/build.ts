@@ -57,7 +57,7 @@ export interface BuildTarget {
   after?: string;
 }
 
-const javac: Toolchain = { label: "Java（JDK の javac）", names: ["javac"], winget: "EclipseAdoptium.Temurin.21.JDK", url: "https://adoptium.net/" };
+export const JAVAC_TOOL: Toolchain = { label: "Java（JDK の javac）", names: ["javac"], winget: "EclipseAdoptium.Temurin.21.JDK", url: "https://adoptium.net/" };
 const py: Toolchain = { label: "Python", names: [], url: "https://www.python.org/downloads/" };
 
 /** 言語（runConfig の id）ごとのビルドのしかた。最初のものがおすすめ */
@@ -191,7 +191,7 @@ export const BUILD_TARGETS: Record<string, BuildTarget[]> = {
       id: "java-jar",
       label: "jar（ダブルクリックや java -jar で動く）",
       detail: "javac でコンパイルして、1 つの .jar にまとめます",
-      tools: [javac],
+      tools: [JAVAC_TOOL],
       windows:
         '$cls = Join-Path $env:TEMP "aizome-java"; Remove-Item -Recurse -Force $cls -ErrorAction SilentlyContinue; javac -encoding UTF-8 -d $cls "${src}"; if ($?) { jar --create --file "${out}\\${name}.jar" --main-class ${main} -C $cls . }',
       unix: 'cls=/tmp/aizome-java; rm -rf "$cls"; javac -encoding UTF-8 -d "$cls" "${src}" && jar --create --file "${out}/${name}.jar" --main-class ${main} -C "$cls" .',
@@ -201,7 +201,7 @@ export const BUILD_TARGETS: Record<string, BuildTarget[]> = {
       id: "java-class",
       label: "class ファイル",
       detail: "javac でコンパイルだけします",
-      tools: [javac],
+      tools: [JAVAC_TOOL],
       windows: 'javac -encoding UTF-8 -d "${out}" "${src}"',
       unix: 'javac -encoding UTF-8 -d "${out}" "${src}"',
       result: "${out}",

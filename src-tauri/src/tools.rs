@@ -92,6 +92,10 @@ fn common_dirs() -> Vec<PathBuf> {
         v.push(home.join(".cargo").join("bin"));
         v.push(home.join("go").join("bin"));
         v.push(home.join(".dotnet"));
+        // Deno・Bun・Nim・Haskell（ghcup）などが入る場所
+        for d in [".deno", ".bun", ".nimble", ".ghcup"] {
+            v.push(home.join(d).join("bin"));
+        }
     }
     #[cfg(windows)]
     {
@@ -105,6 +109,12 @@ fn common_dirs() -> Vec<PathBuf> {
             }
             v.push(pf.join("LLVM").join("bin"));
             v.push(pf.join("mingw64").join("bin"));
+            v.push(pf.join("nodejs"));
+            v.push(pf.join("Dart").join("dart-sdk").join("bin"));
+            // R は PATH に入らないことが多い（C:\Program Files\R\R-4.x.x\bin）
+            for r in subdirs_starting(&pf.join("R"), "R-") {
+                v.push(r.join("bin"));
+            }
         }
         // Windows に最初から入っている C# コンパイラー（csc.exe、.NET Framework 4）
         if let Some(win) = env("WINDIR").or_else(|| env("SystemRoot")) {
@@ -114,6 +124,18 @@ fn common_dirs() -> Vec<PathBuf> {
         for d in ["C:\\msys64\\ucrt64\\bin", "C:\\msys64\\mingw64\\bin", "C:\\MinGW\\bin", "C:\\mingw64\\bin", "C:\\TDM-GCC-64\\bin", "C:\\Go\\bin"] {
             v.push(PathBuf::from(d));
         }
+        // Perl・Haskell・D・GnuCOBOL・Dart のよくある場所
+        for d in ["C:\\Strawberry\\perl\\bin", "C:\\ghcup\\bin", "C:\\D\\dmd2\\windows\\bin64", "C:\\GnuCOBOL\\bin", "C:\\tools\\dart-sdk\\bin"] {
+            v.push(PathBuf::from(d));
+        }
+        // Ruby（C:\Ruby33-x64\bin）・Free Pascal（C:\FPC\3.2.2\bin\x86_64-win64）
+        for ruby in subdirs_starting(Path::new("C:\\"), "Ruby") {
+            v.push(ruby.join("bin"));
+        }
+        for fpc in subdirs_starting(Path::new("C:\\FPC"), "") {
+            v.push(fpc.join("bin").join("x86_64-win64"));
+            v.push(fpc.join("bin").join("i386-win32"));
+        }
         if let Some(local) = env("LOCALAPPDATA") {
             // winget で入れた WinLibs（gcc）
             let pkgs = local.join("Microsoft").join("WinGet").join("Packages");
@@ -122,6 +144,14 @@ fn common_dirs() -> Vec<PathBuf> {
                 v.push(p.join("mingw32").join("bin"));
             }
             v.push(local.join("Programs").join("Go").join("bin"));
+            // winget で入れたもの（PHP など）と、winget が作るリンクの場所
+            for p in subdirs_starting(&pkgs, "PHP.PHP") {
+                v.push(p);
+            }
+            v.push(local.join("Microsoft").join("WinGet").join("Links"));
+            for j in subdirs_starting(&local.join("Programs"), "Julia") {
+                v.push(j.join("bin"));
+            }
         }
     }
     #[cfg(not(windows))]

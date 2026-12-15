@@ -92,17 +92,26 @@ Windows のターミナルでは Enter の改行が「\r\n」で届くため、G
 
 ## コマンドで実行（src/run/customCommand.ts・src/run/customRunStore.ts・src/ui/customRunDialog.ts）
 
-ファイルの上の「コマンドで実行」（Ctrl+F5）で、自分で書いたコマンド（`cl mouse.cpp user32.lib` など）をファイルのフォルダで動かし、できたプログラムも続けて動かします。
+ファイルの上の「コマンドで実行」（Ctrl+F5）で、自分で書いたコマンド（`cl mouse.cpp user32.lib`・`python test.py` など）をファイルのフォルダで動かし、コンパイルしてできたものも続けて動かします。どの言語のファイルでも使えます。
 
-- `customCommand.ts`：コマンドを読み取ります（どの道具か・コンパイルするファイル・できるプログラム）。ファイルの読み書きはしないので、node だけで試せます
-  - できるプログラム：cl は 1 つ目のソースの名前（`/Fe`・`/link /OUT:` があればそれ）、gcc は `-o`（なければ `a.exe`）、csc は `/out:`、javac は `-d` とクラス名、go build・rustc は `-o`
-  - `/c`・`-c`・`/t:library` などのコンパイルだけのときや、`&&`・`|`・`>` で自分で続きを書いたときは、できたプログラムを動かしません
+- `customCommand.ts`：コマンドを読み取ります。ファイルの読み書きはしないので、node だけで試せます
+  - `analyze`：どの道具か（`CmdTool`）・コンパイルするファイル・できるもの（`CmdOutput`：exe・Java のクラス・jar・Kotlin のクラス・node で動かす .js）・ファイルをそのまま動かすコマンドか（`runsFile`）
+  - 読み取れるコンパイラー：cl・clang-cl・gcc の仲間（g++・clang・gfortran・tcc・mingw など）・csc・vbc・javac・kotlinc・tsc（npx tsc も）・go build・rustc・swiftc・ghc・fpc・nim c・zig build-exe・dmd・ldc2・dart compile exe・cobc -x・crystal build・ocamlopt
+  - `/c`・`-c`・`/t:library` などのコンパイルだけのときや、`&&`・`|`・`>` で自分で続きを書いたときは、できたものを動かしません
+  - `defaultCommand`：拡張子ごとの、はじめのコマンド。`toolchainFor`：プログラムの名前ごとの道具（見つからないときの入れ方。winget の ID は確かなものだけ）
 - Windows では、コマンドを環境変数 `AIZOME_CMD` に入れて `cmd /d /s /c "%AIZOME_CMD%"` で動かします。PowerShell の書き方とのちがいを気にしなくてよく、日本語のファイル名もそのまま渡せます。`cmd /c` なので、Ctrl+C で「バッチ ジョブを終了しますか」も出ません。`%USERPROFILE%` などは、PowerShell の `[Environment]::ExpandEnvironmentVariables` で先に中身にします（環境変数の中の `%` は、cmd がもう一度は読まないため）
+- ターミナルの「> 〇〇」には、書いたとおりのコマンド（足したオプションは入れる）を出します。Python の場所やコピーの名前に置きかえたものは出しません（`shown`）
+- 道具：python・python3 は ▶ と同じ `pythonCall`（本物の Python を探す）で置きかえます。それ以外は `toolchainFor` の道具を `ensureTools(…, true)` で確かめ（「そのまま実行」も選べる）、知らないプログラムでも PATH の外で見つかれば、そのときだけ PATH に足します
 - cl：PATH になければ、`vswhere.exe` で探した `vcvars64.bat` を `AIZOME_PRE` で先に呼びます。Visual Studio がなければ、`clToGcc` で g++・gcc のコマンドに直します（▶ と同じ `planC` で、void main・Shift_JIS も直す）
-- 文字コード：cl には `/utf-8`（UTF-8 のファイル）、csc には `/codepage:65001`（BOM のない UTF-8）、javac には `-encoding` を足します（ダイアログのチェックで止められます）。できたプログラムが ANSI（日本語なら CP932）で文字を出すときは、そのあいだだけ `chcp 932` にします（`outputCodePage`）
+- 文字コード（ダイアログのチェックで止められる）
+  - cl には `/source-charset:utf-8`（BOM のない UTF-8 のとき）。`/utf-8` にしないのは、できたプログラムの文字を Visual Studio と同じ ANSI（日本語なら Shift_JIS）にして、MessageBoxA などに渡す日本語が化けないようにするため
+  - csc・vbc には `/codepage:65001`（BOM のない UTF-8）、javac には `-encoding`、java には `-Dfile.encoding=UTF-8` など
+  - できたプログラムが ANSI（日本語なら CP932）で文字を出すとき（cl・Shift_JIS のファイルを gcc などでコンパイルしたとき）は、そのあいだだけ `chcp 932` にします（`outputCodePage`）。ANSI で保存したバッチファイルも、そのあいだだけその文字コードにします（`batchCodePage`）
+  - ファイルをそのまま動かすコマンド（python・ruby・node・go run・java X.java など）で、UTF-8 ではないソース（`SOURCE_EXTS`）を指しているときは、▶ と同じ `prepareRunFile` で UTF-8 のコピーを作って置きかえ、終わったら消します（データのファイルは置きかえない）
+  - Windows の `go run 〇〇.go`（ファイル 1 つ）は、▶ と同じ `goRunCopy`（入力の \r を取りのぞく）のコピーで動かします
 - `\\サーバー\共有` のような場所では、`cd /d` の代わりに `pushd` で移ります
 - 使ったコマンドは localStorage の `aizome.customRun.v1` に、ファイルごと・拡張子ごと（`{file}`・`{stem}` のひな形）・最近の 12 個を覚えます
-- Visual Studio（cl）で動かすところは、Windows の実機ではまだ確かめていません
+- Windows の実機で確かめていないこと：Visual Studio（cl）・csc・vbc・バッチファイルのコードページの切りかえ・go run の直し。Linux では Python・Node・Ruby・PHP・Perl・Go（run・build）・Rust・Java（javac・java X.java）・tsc・bun・gcc を、このしくみで実際に動かして確かめています
 
 ## ブロックでつくる（src/blocks）
 

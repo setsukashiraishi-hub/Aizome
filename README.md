@@ -42,6 +42,15 @@
 - メニューの AI →「組み立て用のひな形を入れる」で見本が入ります
 - 小さいモデル（1.5b）だと組み立ての質が落ちます。できれば `qwen2.5-coder:7b` 以上を使ってください
 
+### 0.65.0：「コマンドで実行」がどの言語でも使えるように
+
+- **どの言語でも**：Python・Java・Kotlin・Go・Rust・JavaScript・TypeScript・Ruby・PHP・Perl・Swift・Haskell・Pascal・Nim・Zig・D・Dart・COBOL・Fortran・VB.NET・バッチファイルなど、どのファイルでも「コマンドで実行」が使えます。はじめに、その言語のふつうのコマンドが入っています
+- **できたものを続けて実行**：kotlinc（.jar）・tsc（.js を node で）・swiftc・ghc・fpc・nim・zig・dmd・dart compile・cobc・crystal build・gfortran・vbc などのコマンドも読み取って、できたものを続けて実行します
+- **道具を探す**：python・go・node・javac などが PATH になくても、見つかればそのときだけ PATH に足します。見つからなければ入れ方を案内します（「そのまま実行」も選べます）。python は ▶ と同じく、本物の Python を探して使います。R・Perl・Ruby・Free Pascal・Deno・Bun などの、よく入る場所も探すようにしました
+- **文字化け・入力の直し**：Shift_JIS で保存した Python・Ruby などは UTF-8 のコピーで、Windows の go run は入力が飛ばされないように直したコピーで動かします。java には -Dfile.encoding=UTF-8 を足し、Shift_JIS で保存したバッチファイルは、そのあいだだけターミナルを Shift_JIS にします
+- **cl**：UTF-8 のファイルに足すオプションを /utf-8 から /source-charset:utf-8 に変えました。できたプログラムの文字が Visual Studio と同じ Shift_JIS になるので、MessageBox などに渡す日本語も化けません
+- ダイアログのボタンが多いときに、ボタンの文字が途中で折り返されないようにしました
+
 ### 0.64.0：コンパイルのコマンドを自分で書いて実行（コマンドで実行）
 
 - ファイルの上に「**コマンドで実行**」ボタンを足しました（**Ctrl+F5**、「/コマンドで実行」でも）。`cl mouse.cpp user32.lib` のように、授業のプリントのコマンドをそのまま書いて実行できます

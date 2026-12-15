@@ -196,13 +196,19 @@ a の合計を表示する
 - プリントの「set HTTPS_PROXY=…」や「dir /?」はコマンドプロンプトの書き方です。PowerShell では「$env:HTTPS_PROXY="…"」のように書きます。
 - 出力の \`ファイル名:行\` をクリックすると、その行へ移動します。
 
-## コマンドで実行（cl 〇〇.cpp user32.lib など）
+## コマンドで実行（cl 〇〇.cpp user32.lib・python test.py など）
 
-- ファイルの上の「コマンドで実行」（${k("Mod-F5")}、<a href="#slash:customrun">/コマンドで実行</a>）で、コンパイルのコマンドを自分で書いて実行できます。プリントの \`cl 〇〇.cpp user32.lib\`・\`gcc test.c -o test.exe\`・\`csc Form1.cs\`・\`javac Main.java\` などを、そのまま書けます。
+- ファイルの上の「コマンドで実行」（${k("Mod-F5")}、<a href="#slash:customrun">/コマンドで実行</a>）で、コマンドを自分で書いて実行できます。プリントの \`cl 〇〇.cpp user32.lib\`・\`gcc test.c -o test.exe\`・\`javac Main.java\`・\`python test.py 1 2\` などを、そのまま書けます。
+- どの言語のファイルでも使えます。はじめは、その言語のふつうのコマンドが入っています（C・C++ は cl か gcc、Java は javac、Python は python、Go は go run、Kotlin は kotlinc など）。
 - コマンドは、ファイルのあるフォルダで、コマンドプロンプト（cmd）と同じ書き方で動きます。\`&&\` や \`%USERPROFILE%\` も使えます。
-- コンパイルできたら、できたプログラム（\`〇〇.exe\` など）を続けて実行します。実行しないときは、ダイアログのチェックを外します。\`&&\` で続きを自分で書いたときは、書いたとおりに動かします。
+- コンパイルするコマンド（cl・gcc・g++・clang・gfortran・csc・vbc・javac・kotlinc・tsc・go build・rustc・swiftc・ghc・fpc・nim・zig・dmd・dart compile・cobc・crystal build など）では、できたもの（\`〇〇.exe\`・Java のクラス・.jar・.js）を続けて実行します。実行しないときは、ダイアログのチェックを外します。\`&&\` で続きを自分で書いたときは、書いたとおりに動かします。
+- python・go・node・javac などが PATH になくても、見つかればそのときだけ PATH に足して動かします。見つからないときは入れ方を案内します（「そのまま実行」も選べます）。python は ▶ と同じく、本物の Python を探して使います。
 - **cl**：Visual Studio が入っていれば、「開発者コマンドプロンプト」と同じ準備を自動でしてから使います。Visual Studio がなければ、g++（gcc）で同じようにコンパイルします（\`user32.lib\` は \`-luser32\` にします）。
-- 日本語が文字化けしないように、ファイルの文字コードに合わせて \`/utf-8\`（cl）・\`-encoding\`（javac）などを自動で足します。いらないときはチェックを外します。Shift_JIS で文字を出すプログラムは、実行するあいだだけターミナルを Shift_JIS にします。
+- **文字化け・入力の直し**（ダイアログのチェックで止められます）
+  - cl には \`/source-charset:utf-8\`（UTF-8 のファイルのとき）、csc・vbc には \`/codepage:65001\`、javac には \`-encoding\`、java には \`-Dfile.encoding=UTF-8\` を足します。
+  - Shift_JIS で保存した Python・Ruby などは、実行するときだけ UTF-8 のコピーで動かします。
+  - Windows の \`go run\` は、入力が飛ばされないように直したコピーで動かします。
+  - Shift_JIS で文字を出すプログラムや、Shift_JIS で保存したバッチファイルは、そのあいだだけターミナルを Shift_JIS にします。
 - 使ったコマンドは、ファイルごとに覚えておきます。同じ種類のほかのファイルでは、ファイル名だけ変えて出します。
 
 ## 定義元へ飛ぶ・インデントをまとめて動かす
