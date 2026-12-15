@@ -17,6 +17,8 @@ export interface SysInfo {
   home: string;
   defaultShell: string;
   pathSep: string;
+  /** 「ANSI」（Windows の標準の文字コード）の中身。日本語の Windows では "shift_jis" */
+  ansiEncoding?: string;
 }
 
 export interface AiRequest {
@@ -58,10 +60,12 @@ export const fs = {
   writeFile: (path: string, content: string) => invoke<void>("fs_write_file", { path, content }),
   /** 文字コードを指定して（空なら自動で判定して）読む */
   readFileEnc: (path: string, encoding?: string, guess = true) =>
-    invoke<{ text: string; encoding: string; bom: boolean; lossy: boolean; eol: "crlf" | "lf" }>("fs_read_file_enc", { path, encoding: encoding ?? null, guess }),
+    invoke<{ text: string; encoding: string; bom: boolean; lossy: boolean; eol: "crlf" | "lf" | "cr" }>("fs_read_file_enc", { path, encoding: encoding ?? null, guess }),
   /** 文字コード・BOM・改行コードを指定して書く */
-  writeFileEnc: (path: string, content: string, encoding: string, bom: boolean, eol: "crlf" | "lf") =>
+  writeFileEnc: (path: string, content: string, encoding: string, bom: boolean, eol: "crlf" | "lf" | "cr") =>
     invoke<void>("fs_write_file_enc", { path, content, encoding, bom, eol }),
+  /** その名前の文字コードが使えるか（使えるなら正式な名前、使えなければ null） */
+  encodingCheck: (label: string) => invoke<string | null>("encoding_check", { label }),
   createFile: (path: string) => invoke<void>("fs_create_file", { path }),
   createDir: (path: string) => invoke<void>("fs_create_dir", { path }),
   rename: (from: string, to: string) => invoke<void>("fs_rename", { from, to }),

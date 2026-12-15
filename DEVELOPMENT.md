@@ -54,6 +54,28 @@ Windows でビルドするときは、先に PowerShell で `./scripts/fetch-con
 
 裏で動かす部分は「自分のコードで、うっかりファイルを消したり書いたりしない」ためのものです。わざと抜けようとするコードを完全に止めるものではありません。
 
+## 文字コード（src-tauri/src/encoding.rs・src/core/encodings.ts）
+
+- 読み書きは Rust の `encoding.rs`。encoding_rs が知っている文字コードに加えて、UTF-16（BOM なしも）・UTF-32 を自分で読み書きします
+- `"ansi"` は Windows の標準の文字コード（`GetACP()`。日本語の Windows では Shift_JIS）。Mac・Linux では Shift_JIS にしています
+- 自動の判定の順番：BOM → BOM のない UTF-16 → JIS（ESC $ B）→ UTF-8 → Shift_JIS と EUC-JP の日本語らしいほう → ANSI
+- 改行は `"crlf"`・`"lf"`・`"cr"`
+- 画面の一覧は `encodings.ts` の `ENCODINGS`。一覧にないものは「その他の文字コード…」で名前を入れ、`encoding_check` で確かめます
+- テスト：`encoding.rs` の下に `#[cfg(test)]` があります（Tauri ごとのビルドには GTK などが要るので、ファイルだけ別のクレートにコピーして `cargo test` すると速いです）
+
+UTF-8 ではないファイルを ▶ 実行するときは、`src/run/sourceEncoding.ts` で同じフォルダに UTF-8 のコピー（`名前.aizome-run.拡張子`）を作って動かします。Python・Ruby の `coding:` の指定も utf-8 に書き換えます。.ps1・.bat は元のままです。
+
+## C・C++ の実行（src/run/cBuild.ts・src/run/cPlan.ts）
+
+- `void main`：`-Dmain=aiz_user_main` で自分の main の名前を変え、`aizome_main.c(pp)`（ちゃんとした int main から呼ぶだけのファイル）と一緒にコンパイルします。行番号は変わりません
+- 分割コンパイル：`#include "x.h"` をたどり、同じ場所の `x.c`（C++ は `x.cpp` など）で main のないものを一緒にコンパイルします
+- `stdafx.h`・`pch.h`・`targetver.h`：なければ代わりを `~/.aizome/c-run/…/include` に置きます
+- UTF-8 ではないヘッダー・ソースがあれば、UTF-8 にしたコピーを `~/.aizome/c-run/…/src` に置き、先頭に `#line 1 "元の場所"` を書くので、エラーは元のファイル・行番号で出ます
+- オプション：C++ は `-std=gnu++17`（`-std=c++17` だと Windows の math.h で M_PI が使えない）、C は GCC 14 から `-fpermissive`、Windows では `-static`
+- gcc がなく Visual Studio があれば、`vswhere.exe` で探した `vcvars64.bat` を呼ぶ `build.bat` を作って `cl /utf-8` でコンパイルします（設定の「C・C++ のコンパイラー」）
+- できた .exe は `~/.aizome/c-run/<ファイル名>-<印>/` に置きます
+- ビルド（Ctrl+Shift+B）でも同じ準備をします
+
 ## C# の実行（src/run/csProject.ts）
 
 C# は `dotnet run ファイル.cs` ではなく、`~/.aizome/cs-run/<ファイル名>-<印>/run.csproj` に「そのファイルだけを入れたプロジェクト」を作り、`dotnet run --project` で動かします。

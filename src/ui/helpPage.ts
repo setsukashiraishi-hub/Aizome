@@ -236,6 +236,21 @@ ${k("Mod-Shift-B")}（<a href="#slash:build">/ビルド</a>）で、今のファ
 
 Go・C/C++・Rust・C#・Java などを **▶ 実行** するときは、ビルドしたファイルを置かずに一時的な場所で作って動かします。必要な道具（go・gcc・dotnet など）がなければ、「入れる」で winget から入れられます。
 
+## C・C++：教科書の書き方もそのまま動く
+
+- **void main(void)**：C++ ではエラー（'::main' must return 'int'）になる書き方ですが、あいぞめでは自分の main をちゃんとした int main から呼ぶので、そのまま動きます（終了コードも 0 になります）。
+- **分割コンパイル**：\`#include "keisan.h"\` があって、同じフォルダに keisan.c（C++ なら keisan.cpp）があれば、一緒にコンパイルします。
+- **Visual Studio のファイル**：\`#include "stdafx.h"\`・\`#include "pch.h"\` は、そのファイルがなければ代わりを用意します。
+- **Shift_JIS（ANSI）のファイル**：UTF-8 にしてからコンパイルするので、日本語の表示も、行の終わりの「表」「能」などで起きる文字化けやエラーも起きません。
+- コンパイラーは gcc（MinGW）があればそれを、なければ Visual Studio の cl を使います（設定 → 機能 →「C・C++ のコンパイラー」）。
+
+## 文字コード（ANSI・Shift_JIS・UTF-16 など）
+
+- 右下の「UTF-8 LF」をクリック（<a href="#slash:encoding">/文字コード</a>）すると、保存する文字コード・開き直す文字コード・改行コード（CRLF・LF・CR）を変えられます。
+- 選べるもの：UTF-8（BOM あり・なし）・**ANSI**（メモ帳の「ANSI」。日本語の Windows では Shift_JIS）・Shift_JIS・EUC-JP・JIS（ISO-2022-JP）・UTF-16 LE/BE（BOM あり・なし）・UTF-32・中国語（GBK・GB18030・Big5）・韓国語（EUC-KR）・ヨーロッパ（Windows-1252 など）。一覧にないものは「その他の文字コード…」で名前を入れられます。
+- 開くときは自動で見分けます（BOM・UTF-16・JIS・UTF-8・Shift_JIS と EUC-JP のどちらが日本語らしいか）。
+- UTF-8 ではないファイルも、そのまま ▶ 実行できます（Python・Go・Java などは UTF-8 しか読めないので、実行するときだけ UTF-8 のコピーで動かします。Python の \`# coding: cp932\` も合わせて直します）。
+
 ## 書き出す（PDF・Word・HTML・テキスト）
 
 ${k("Mod-Alt-X")}（<a href="#slash:export">/書き出し</a>）か印刷（${k("Mod-Alt-P")}）で専用の画面が開き、右に出来上がりのプレビューがページごとに出ます。用紙（A4 など）・向き・文字の大きさ・行番号・色付き・見出し・ページ番号を選んで書き出せます。PDF は印刷の画面で送信先を「PDF に保存」にします。印刷（${k("Mod-Alt-P")}）も色付きになりました。

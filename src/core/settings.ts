@@ -71,6 +71,7 @@ export interface Settings {
   /** Python を実行するとき、本物の Python を探して使う（Store 案内用の仮の python を避ける） */
   "run.findPython": boolean;
   "run.csharp": "auto" | "dotnet" | "csc";
+  "run.cCompiler": "auto" | "gcc" | "msvc";
   /** 使う python.exe の場所（空なら自動で探す） */
   "run.pythonPath": string;
   /** 実行の最後に「終了しました（終了コード）」を出す */
@@ -153,11 +154,12 @@ export interface Settings {
   /** 新しいファイル（保存前）を何語として扱うか（拡張子） */
   "files.newFileLanguage": string;
   /** 新しく保存するファイルの文字コード */
-  "files.encoding": "utf-8" | "utf-8-bom" | "shift_jis" | "euc-jp" | "utf-16le";
+  /** core/encodings.ts の ENCODINGS の id */
+  "files.encoding": string;
   /** UTF-8 で読めないファイルを Shift_JIS などとして読む */
   "files.guessEncoding": boolean;
   /** 新しく保存するファイルの改行コード */
-  "files.eol": "auto" | "lf" | "crlf";
+  "files.eol": "auto" | "lf" | "crlf" | "cr";
   "dict.user": { lang: string; title: string; code: string; keys?: string }[];
   "update.skipVersion": string;
 }
@@ -220,6 +222,7 @@ export const defaults: Settings = {
   "run.cwd": "file",
   "run.findPython": true,
   "run.csharp": "auto",
+  "run.cCompiler": "auto",
   "run.pythonPath": "",
   "run.showFinished": true,
   "run.showTime": true,

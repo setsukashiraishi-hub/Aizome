@@ -31,6 +31,8 @@ struct SysInfo {
     home: String,
     default_shell: String,
     path_sep: String,
+    /// 「ANSI」（Windows の標準の文字コード）の中身。日本語の Windows では "shift_jis"
+    ansi_encoding: String,
 }
 
 #[tauri::command(async)]
@@ -40,6 +42,7 @@ fn sys_info() -> SysInfo {
         home: fsops::home_dir(),
         default_shell: pty::default_shell(),
         path_sep: std::path::MAIN_SEPARATOR.to_string(),
+        ansi_encoding: encoding::ansi_label(),
     }
 }
 
@@ -109,6 +112,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             encoding::fs_read_file_enc,
             encoding::fs_write_file_enc,
+            encoding::encoding_check,
             runtimes::find_python,
             runtimes::list_pythons,
             tools::find_tool,

@@ -60,12 +60,15 @@ import { helpPage } from "./ui/helpPage";
 import { listSlash, openSlashPalette } from "./ui/slash";
 import { registerBuiltinSlash, showErrorExplanation } from "./ui/slashCommands";
 import { countChars } from "./core/jpText";
-import { ENCODINGS, encodingById, encodingLabel } from "./core/encodings";
+import { ENCODINGS, EOLS, encodingById, encodingLabel, eolLabel, setAnsiEncoding, type EncodingChoice, type Eol } from "./core/encodings";
 import { INPUT_WRAPPER_PY, presetCount, type InputPreset } from "./run/inputs";
 import { editInputPreset } from "./ui/inputPresets";
 import { hashText } from "./ai/infer";
 import { withGoStdinFix } from "./run/goStdin";
+import { copyEncoding, fixCodingDeclaration, needsUtf8Copy } from "./run/sourceEncoding";
 import { csKind, csProjectDirName, csProjectXml, usesFileDirectives } from "./run/csProject";
+import { gccFlags, majorVersion, type CLang } from "./run/cBuild";
+import { exeName, planC, type CIo, type CPlan } from "./run/cPlan";
 import { instrument, parseTraceLog, splitLineOutputs, traceLangOf, type TraceLang } from "./run/instrument";
 import { TRACER_PY, busiestLine, enclosingLoops, formatTrace, loopPositions, stepLoop, stepTimes, type TraceResult } from "./run/trace";
 import { inferBusy, onInferBusy } from "./editor/inferState";
@@ -79,13 +82,14 @@ interface Doc {
   /** 文字コード（"utf-8" "shift_jis" など）と BOM・改行コード。保存するときにこのとおり書く */
   encoding: string;
   bom: boolean;
-  eol: "crlf" | "lf";
+  eol: Eol;
 }
 
 /** 新しく保存するファイルの文字コード（設定） */
-function defaultEncoding(): { encoding: string; bom: boolean; eol: "crlf" | "lf" } {
+function defaultEncoding(): { encoding: string; bom: boolean; eol: Eol } {
   const e = encodingById(settings.get("files.encoding"));
-  return { encoding: e.encoding, bom: e.bom, eol: settings.get("files.eol") === "crlf" ? "crlf" : "lf" };
+  const eol = settings.get("files.eol");
+  return { encoding: e.encoding, bom: e.bom, eol: eol === "crlf" || eol === "cr" ? eol : "lf" };
 }
 
 type ViewName = "explorer" | "outline" | "search" | "dict" | "ai" | "extensions" | "settings";
@@ -270,6 +274,7 @@ export class App {
     } catch (err) {
       console.warn("sys_info", err);
     }
+    setAnsiEncoding(this.sys.ansiEncoding, this.sys.os === "windows");
     initAppearance();
     await this.extensions.loadAll();
     applyTheme(settings.get("ui.theme"));
@@ -1026,25 +1031,49 @@ export class App {
       [
         { label: t("enc.actSave"), detail: t("enc.now", { enc: encodingLabel(doc.encoding, doc.bom) }), value: "save" },
         ...(doc.path ? [{ label: t("enc.actReopen"), detail: t("enc.actReopenDetail"), value: "reopen" as Act }] : []),
-        { label: t("enc.actEol", { eol: doc.eol === "crlf" ? "LF" : "CRLF" }), detail: t("enc.nowEol", { eol: doc.eol === "crlf" ? "CRLF" : "LF" }), value: "eol" },
+        { label: t("enc.actEolPick"), detail: t("enc.nowEol", { eol: eolLabel(doc.eol) }), value: "eol" },
       ],
       t("enc.pick"),
     );
     if (!act) return;
     if (act === "eol") {
-      doc.eol = doc.eol === "crlf" ? "lf" : "crlf";
+      const eol = await quickPick(
+        EOLS.map((e) => ({ label: e.label, detail: e.id === doc.eol ? `${e.note}（${t("enc.current")}）` : e.note, value: e.id })),
+        t("enc.actEolPick"),
+      );
+      if (!eol || eol === doc.eol) return;
+      doc.eol = eol;
       doc.dirty = true;
       this.renderTabs();
       this.renderStatus();
       if (doc.path) await this.save(doc.id, false, { keepDirective: true });
-      toast(t("enc.eolChanged", { eol: doc.eol === "crlf" ? "CRLF" : "LF" }), "success");
+      toast(t("enc.eolChanged", { eol: eolLabel(doc.eol) }), "success");
       return;
     }
-    const choice = await quickPick(
-      ENCODINGS.map((e) => ({ label: e.label, detail: e.note, value: e })),
+    const other = { other: true } as const;
+    const current = (e: EncodingChoice) => e.encoding === doc.encoding.toLowerCase() && e.bom === doc.bom;
+    const picked = await quickPick<EncodingChoice | typeof other>(
+      [
+        ...ENCODINGS.map((e) => ({ label: e.label, detail: current(e) ? `${e.note ? e.note + "　" : ""}（${t("enc.current")}）` : e.note, value: e as EncodingChoice | typeof other })),
+        { label: t("enc.other"), detail: t("enc.otherDetail"), value: other },
+      ],
       act === "save" ? t("enc.actSave") : t("enc.actReopen"),
     );
-    if (!choice) return;
+    if (!picked) return;
+    let choice: EncodingChoice;
+    if ("other" in picked) {
+      // 一覧にない文字コード（cp437・iso-8859-5 など）を名前で指定する
+      const name = await inputBox({ title: t("enc.otherPrompt"), placeholder: t("enc.otherPlaceholder") });
+      if (!name) return;
+      const found = await fs.encodingCheck(name).catch(() => null);
+      if (!found) {
+        toast(t("enc.otherUnknown", { name }), "warn", 7000);
+        return;
+      }
+      choice = { id: found, label: found.toUpperCase(), encoding: found, bom: false, note: "" };
+    } else {
+      choice = picked;
+    }
     if (act === "save") {
       doc.encoding = choice.encoding;
       doc.bom = choice.bom;
@@ -1582,7 +1611,9 @@ export class App {
     // 保存してあるファイルは、変更を保存してから
     if (doc.path && doc.dirty && !(await this.save(doc.id, false, { keepDirective: true }))) return null;
     const hashComment = [".py", ".pyw", ".rb", ".sh", ".bash", ".ps1"];
-    if (doc.path && (!directive || (directive.ext === extname(doc.path).toLowerCase() && hashComment.includes(directive.ext)))) {
+    // UTF-8 ではないファイル（Shift_JIS・ANSI・UTF-16 など）は、UTF-8 のコピーで動かす（sourceEncoding.ts）
+    const recode = needsUtf8Copy(directive?.ext ?? extname(doc.path ?? doc.name), doc.encoding, doc.bom);
+    if (doc.path && !recode && (!directive || (directive.ext === extname(doc.path).toLowerCase() && hashComment.includes(directive.ext)))) {
       return { path: doc.path, dir: dirname(doc.path) };
     }
     const ext = directive?.ext ?? extname(this.effectiveName(doc));
@@ -1593,7 +1624,7 @@ export class App {
     }
     const latest = this.editor.getText(doc.id);
     const latestFirst = latest.split("\n", 1)[0] ?? "";
-    const body = directive ? directiveAsComment(latestFirst, ext) + latest.slice(latestFirst.length) : latest;
+    const body = fixCodingDeclaration(directive ? directiveAsComment(latestFirst, ext) + latest.slice(latestFirst.length) : latest, ext);
     const stem = stripExt(doc.name).replace(/[\\/:*?"<>|\s]+/g, "_") || "untitled";
     // コピーを置く場所＝実行する場所：ファイルと同じフォルダ → 開いているフォルダ → ~/.aizome/run
     let dir = doc.path ? dirname(doc.path) : this.root;
@@ -1604,7 +1635,8 @@ export class App {
     }
     let copy = join(dir, temporary ? `${stem}.aizome-run${ext}` : stem + ext);
     try {
-      await fs.writeFileEnc(copy, body, doc.encoding, doc.bom, doc.eol);
+      const enc = copyEncoding(ext, doc.encoding, doc.bom);
+      await fs.writeFileEnc(copy, body, enc.encoding, enc.bom, doc.eol);
     } catch {
       // その場所に書けない（読み取り専用など）ときは ~/.aizome/run に置く
       const fallback = join(join(this.sys.home, ".aizome"), "run");
@@ -1831,7 +1863,7 @@ export class App {
     const stem = stripExt(base);
     const fileDir = target.cwd ?? dirname(target.path);
     // ふだんと同じ場所で動かす（ファイルは一時的な場所のコピーをフルパスで）
-    await this.runPath(file, { fileDir, file, fileBase: file, fileNoExt: join(dir, stem), fileBaseNoExt: stem }, target.cleanup, await this.inputsFileFor(doc), { key: doc.id, name: doc.name });
+    await this.runPath(file, { fileDir, file, fileBase: file, fileNoExt: join(dir, stem), fileBaseNoExt: stem }, target.cleanup, await this.inputsFileFor(doc), { key: doc.id, name: doc.name }, dirname(target.path));
     this.pairRunsIfSplit();
     toast(t("trace.runningOther"), "info", 5000);
   }
@@ -1943,7 +1975,7 @@ export class App {
     if (ids.length === 2) this.terminal.pairKeys(ids[0], ids[1]);
   }
 
-  private async runPath(path: string, overrides?: Record<string, string>, cleanup?: string, inputsFile?: string, who?: { key: string; name: string }) {
+  private async runPath(path: string, overrides?: Record<string, string>, cleanup?: string, inputsFile?: string, who?: { key: string; name: string }, srcDir?: string) {
     const config = findRunConfig(path);
     if (!config) {
       toast(t("run.noConfig", { name: basename(path) }), "warn", 6000);
@@ -1979,6 +2011,21 @@ export class App {
         skipToolCheck = true;
       } else if (plan === null) {
         toast(t("run.csharpNone"), "warn", 6000);
+      }
+    }
+    // C・C++：void main・分割コンパイル・stdafx.h・Shift_JIS のヘッダー・Visual Studio（cBuild.ts・cPlan.ts）
+    if (config.id === "c" || config.id === "cpp") {
+      const q = (p: string) => (win ? `"${p.replace(/[`$"]/g, (ch) => "`" + ch)}"` : `"${p.replace(/(["$`\\])/g, "\\$1")}"`);
+      const dir = overrides?.fileDir ?? dirname(path);
+      const dirPart = dir && dir !== "." ? (win ? `Set-Location ${q(dir)}; ` : `cd ${q(dir)} && `) : "";
+      const file = overrides?.file ?? path;
+      const built = await this.cBuildCommand(config.id, file, srcDir ?? dirname(file), dirPart, q).catch((err) => {
+        console.warn("c build", err);
+        return null;
+      });
+      if (built) {
+        cmd = built.cmd;
+        skipToolCheck = built.skipToolCheck;
       }
     }
     if (inputsFile && config.id === "python") {
@@ -2105,6 +2152,129 @@ export class App {
     return { kind: "csc", csc: csc.path, exe: join(dir, (stem.replace(/[^\w.-]/g, "_") || "app") + ".exe"), file, gui: kind.winforms || kind.wpf, wpf: kind.wpf, utf8: /utf-?8/i.test(encoding) };
   }
 
+  /**
+   * C・C++ のコンパイルと実行のコマンド。
+   * gcc（MinGW）があれば gcc、なければ Visual Studio の cl（設定の「C・C++ のコンパイラー」で選べる）。
+   * void main の包み・分割コンパイル・Visual Studio のヘッダーの代わり・UTF-8 ではないヘッダーは cPlan.ts で用意する
+   */
+  private async cBuildCommand(lang: CLang, file: string, srcDir: string, dirPart: string, q: (p: string) => string): Promise<{ cmd: string; skipToolCheck: boolean } | null> {
+    const win = this.sys.os === "windows";
+    const mode = settings.get("run.cCompiler") ?? "auto";
+    let vcvars: string | null = null;
+    if (win && mode !== "gcc") {
+      const gcc = mode === "msvc" ? null : await tools.find([lang === "cpp" ? "g++" : "gcc"]).catch(() => null);
+      if (!gcc) vcvars = await this.findVcvars();
+      if (mode === "msvc" && !vcvars) toast(t("run.msvcNone"), "warn", 7000);
+    }
+    const { plan, workDir, exe } = await this.prepareC(lang, file, srcDir, !vcvars);
+    if (vcvars) {
+      // Visual Studio：vcvars64.bat で準備してから cl を呼ぶ小さな .bat を作って動かす
+      const bq = (p: string) => `"${p.replace(/\\+$/, "")}"`;
+      const obj = join(workDir, "obj");
+      const incs = [...plan.includeDirs, ...plan.quoteDirs].map((d) => `/I${bq(d)}`).join(" ");
+      const bat = [
+        "@echo off",
+        "chcp 65001 >nul",
+        "set VSLANG=1033",
+        `call ${bq(vcvars)} >nul`,
+        "if errorlevel 1 exit /b 1",
+        `if not exist ${bq(obj)} mkdir ${bq(obj)}`,
+        `cl /nologo /utf-8 /EHsc /W3 /D_CRT_SECURE_NO_WARNINGS ${incs} /Fo"${obj.replace(/\\+$/, "")}\\\\" /Fe${bq(exe)} ${plan.sources.map(bq).join(" ")}`,
+        "exit /b %errorlevel%",
+        "",
+      ].join("\r\n");
+      const batPath = join(workDir, "build.bat");
+      await fs.writeFileEnc(batPath, bat, "utf-8", false, "crlf");
+      return { cmd: `${dirPart}& cmd /d /c ${q(batPath)}; if ($LASTEXITCODE -eq 0) { & ${q(exe)} }`, skipToolCheck: true };
+    }
+    // gcc・g++（Mac は clang）
+    const cc = win ? (lang === "cpp" ? "g++" : "gcc") : lang === "cpp" ? "c++" : "cc";
+    const args = [
+      ...(await this.gccArgs(lang, plan, q)),
+      // Windows：ほかのソフトの DLL とぶつからないように、必要なものを .exe に入れる
+      ...(win ? ["-static"] : []),
+      "-o",
+      q(exe),
+      ...(lang === "c" && !win ? ["-lm"] : []),
+    ].join(" ");
+    return {
+      cmd: win ? `${dirPart}& ${cc} ${args}; if ($LASTEXITCODE -eq 0) { & ${q(exe)} }` : `${dirPart}${cc} ${args} && ${q(exe)}`,
+      skipToolCheck: false,
+    };
+  }
+
+  /** C・C++ の準備（cPlan.ts）：作業用のフォルダは、元のファイルごとにいつも同じ場所（.exe もここにできる） */
+  private async prepareC(lang: CLang, file: string, srcDir: string, wrapVoidMain: boolean) {
+    const win = this.sys.os === "windows";
+    const original = join(srcDir, basename(file).replace(/\.aizome-run(?=\.)/, ""));
+    const workDir = join(join(join(this.sys.home, ".aizome"), "c-run"), csProjectDirName(original, stripExt(basename(original))));
+    const io: CIo = {
+      read: async (p) => {
+        try {
+          const r = await fs.readFileEnc(p, undefined, true);
+          return { text: r.text, encoding: r.encoding };
+        } catch {
+          return null;
+        }
+      },
+      exists: (p) => fs.exists(p),
+      write: (p, text) => fs.writeFileEnc(p, text, "utf-8", false, "lf"),
+      mkdir: async (p) => {
+        await fs.createDir(p).catch(() => {});
+      },
+    };
+    const plan = await planC({ lang, main: file, srcDir, workDir, isWindows: win, wrapVoidMain }, io);
+    if (plan.converted.length) toast(t("run.cConverted", { names: plan.converted.join("、") }), "info", 5000);
+    return { plan, workDir, exe: join(workDir, exeName(original, win)) };
+  }
+
+  /** gcc・g++ に渡すもの（オプション・#include を探す場所・ファイル） */
+  private async gccArgs(lang: CLang, plan: CPlan, q: (p: string) => string): Promise<string[]> {
+    const win = this.sys.os === "windows";
+    const info = await this.compilerInfo(win ? (lang === "cpp" ? "g++" : "gcc") : lang === "cpp" ? "c++" : "cc");
+    return [
+      ...gccFlags({ lang, version: info.version, clang: info.clang, isWindows: win, voidMain: plan.voidMain }),
+      ...plan.quoteDirs.flatMap((d) => ["-iquote", q(d)]),
+      ...plan.includeDirs.flatMap((d) => ["-I", q(d)]),
+      ...plan.sources.map(q),
+    ];
+  }
+
+  /** gcc の版と、clang かどうか（一度調べたら覚えておく） */
+  private compilerInfos = new Map<string, { version: number; clang: boolean }>();
+  private async compilerInfo(cc: string): Promise<{ version: number; clang: boolean }> {
+    const known = this.compilerInfos.get(cc);
+    if (known) return known;
+    let info = { version: 0, clang: false };
+    try {
+      const found = await tools.find([cc]);
+      const exe = found?.path ?? cc;
+      const v = await tools.capture(exe, ["--version"], "", undefined, 8000);
+      const d = await tools.capture(exe, ["-dumpversion"], "", undefined, 8000);
+      info = { version: majorVersion(d.stdout.trim()), clang: /clang/i.test(v.stdout) };
+      // 見つかったときだけ覚える（あとで入れたときに、もう一度調べられるように）
+      if (found && info.version) this.compilerInfos.set(cc, info);
+    } catch {
+      // わからなければ、ふつうのオプションで
+    }
+    return info;
+  }
+
+  /** Visual Studio（C++ のツール）の vcvars64.bat。なければ null */
+  private async findVcvars(): Promise<string | null> {
+    try {
+      const vswhere = "C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe";
+      if (!(await fs.exists(vswhere))) return null;
+      const r = await tools.capture(vswhere, ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath", "-utf8"], "", undefined, 10000);
+      const inst = r.stdout.trim().split(/\r?\n/)[0]?.trim();
+      if (!inst) return null;
+      const bat = `${inst.replace(/\\+$/, "")}\\VC\\Auxiliary\\Build\\vcvars64.bat`;
+      return (await fs.exists(bat)) ? bat : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** dotnet の SDK（ランタイムだけではなく）が入っているか */
   private async hasDotnetSdk(): Promise<boolean> {
     try {
@@ -2187,7 +2357,13 @@ export class App {
     await fs.createDir(out).catch(() => {});
     const name = stripExt(basename(doc.path ?? doc.name)).replace(/\.aizome-run$/, "").replace(/[\\/:*?"<>|\s]+/g, "_") || "app";
     const vars = { src: file.path, out, name, py: pyCall, main: javaMainClass(text, name) };
-    const body = fillBuild(win ? target.windows : target.unix, vars, win);
+    let body = fillBuild(win ? target.windows : target.unix, vars, win);
+    if (config.id === "c" || config.id === "cpp") {
+      // C・C++：void main・分割コンパイル・stdafx.h なども、実行と同じように
+      const q = (p: string) => (win ? `"${p.replace(/[`$"]/g, (ch) => "`" + ch)}"` : `"${p.replace(/(["$`\\])/g, "\\$1")}"`);
+      const { plan } = await this.prepareC(config.id, file.path, dirname(file.path), true);
+      body = body.replace(q(file.path), (await this.gccArgs(config.id, plan, q)).join(" "));
+    }
     const result = target.result.replace("${out}", out).replace("${name}", name).replace(/\//g, win ? "\\" : "/");
     const ok = t("bld.done", { path: win ? result : result.replace(/\.exe$/, "") });
     const ng = t("bld.failed");
@@ -2681,7 +2857,7 @@ export class App {
       this.statusRight.append(
         item(t("status.position", { line: String(pos.line), col: String(pos.col) }), undefined, () => void this.goToLine()),
         item(t("status.spaces", { n: String(settings.get("editor.tabSize")) })),
-        item(`${encodingLabel(doc.encoding, doc.bom)}  ${doc.eol === "crlf" ? "CRLF" : "LF"}`, t("enc.pick"), () => void this.pickEncoding()),
+        item(`${encodingLabel(doc.encoding, doc.bom)}  ${eolLabel(doc.eol)}`, t("enc.pick"), () => void this.pickEncoding()),
         item(this.editor.languageName(), t("lang.pick"), () => void this.pickLanguage()),
       );
     }

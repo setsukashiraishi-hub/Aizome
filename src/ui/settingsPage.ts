@@ -335,6 +335,15 @@ function sections(): Section[] {
           ]),
           t("feat.csharp.help"),
         ),
+        row(
+          t("feat.cCompiler"),
+          select("run.cCompiler", [
+            { value: "auto", label: t("feat.cCompiler.auto") },
+            { value: "gcc", label: t("feat.cCompiler.gcc") },
+            { value: "msvc", label: t("feat.cCompiler.msvc") },
+          ]),
+          t("feat.cCompiler.help"),
+        ),
         row(t("feat.run_showFinished"), toggle("run.showFinished"), undefined, true),
         row(t("feat.showTime"), toggle("run.showTime"), undefined, true),
         row(t("feat.watch"), toggle("run.watch"), t("feat.watch.help"), true),
@@ -519,6 +528,7 @@ function sections(): Section[] {
           select("files.eol", [
             { value: "lf", label: "LF（\\n）" },
             { value: "crlf", label: "CRLF（\\r\\n・Windows のメモ帳など）" },
+            { value: "cr", label: "CR（\\r・昔の Mac）" },
           ]),
           t("set.eolHelp"),
         ),
