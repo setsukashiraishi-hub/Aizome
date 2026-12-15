@@ -68,7 +68,10 @@ import { withGoStdinFix } from "./run/goStdin";
 import { copyEncoding, fixCodingDeclaration, needsUtf8Copy } from "./run/sourceEncoding";
 import { csKind, csProjectDirName, csProjectXml, usesFileDirectives } from "./run/csProject";
 import { gccFlags, majorVersion, type CLang } from "./run/cBuild";
-import { exeName, planC, type CIo, type CPlan } from "./run/cPlan";
+import { cLangOf, exeName, planC, type CIo, type CPlan } from "./run/cPlan";
+import { analyze, buildCustomRunCommand, charsetArgs, clToGcc, codePageOf, insertAfterProgram, outputCodePage, quoteArg, type CmdAnalysis, type CmdOutput } from "./run/customCommand";
+import { customRunSettings, rememberCustomRun, suggestCustomRun } from "./run/customRunStore";
+import { customRunDialog, type CustomRunChoice } from "./ui/customRunDialog";
 import { instrument, parseTraceLog, splitLineOutputs, traceLangOf, type TraceLang } from "./run/instrument";
 import { TRACER_PY, busiestLine, enclosingLoops, formatTrace, loopPositions, stepLoop, stepTimes, type TraceResult } from "./run/trace";
 import { inferBusy, onInferBusy } from "./editor/inferState";
@@ -83,6 +86,17 @@ interface Doc {
   encoding: string;
   bom: boolean;
   eol: Eol;
+}
+
+/** 「コマンドで実行」で使える道具 */
+interface CustomRunEnv {
+  /** cl がもう PATH にある（開発者コマンドプロンプトから開いたときなど） */
+  clInPath: boolean;
+  /** Visual Studio の準備をする vcvars64.bat */
+  vcvars: string | null;
+  gcc: boolean;
+  gpp: boolean;
+  csc: boolean;
 }
 
 /** 新しく保存するファイルの文字コード（設定） */
@@ -1375,6 +1389,17 @@ export class App {
           ),
         );
       }
+      // コマンドを自分で書いて実行（cl 〇〇.cpp user32.lib など）
+      if (!this.previewKindOf(doc)) {
+        tools.append(
+          h(
+            "button",
+            { class: "run-btn secondary small", type: "button", title: `${t("pane.customRun")} (Ctrl+F5)`, onclick: act(() => this.customRunActive(doc.id)) },
+            h("span", { html: icon("terminal", 13) }),
+            h("span", {}, t("top.customRun")),
+          ),
+        );
+      }
       tools.append(
         h(
           "button",
@@ -1385,6 +1410,207 @@ export class App {
       );
       el.append(crumbs, tools);
     }
+  }
+
+  // ───────── コマンドで実行（cl mouse.cpp user32.lib のように、自分でコマンドを書いて実行する）
+
+  /** Visual Studio・gcc・csc があるか（2 分のあいだ覚えておく） */
+  private customEnvCache: { at: number; env: CustomRunEnv } | null = null;
+  private async customRunEnv(): Promise<CustomRunEnv> {
+    if (this.customEnvCache && Date.now() - this.customEnvCache.at < 120_000) return this.customEnvCache.env;
+    const win = this.sys.os === "windows";
+    const find = async (names: string[]) => tools.find(names).catch(() => null);
+    const [cl, gcc, gpp, csc] = await Promise.all([win ? find(["cl"]) : null, find(["gcc"]), find(["g++"]), win ? find(["csc"]) : null]);
+    const env: CustomRunEnv = {
+      clInPath: !!cl?.inPath,
+      vcvars: win && !cl?.inPath ? await this.findVcvars() : null,
+      gcc: !!gcc,
+      gpp: !!gpp,
+      csc: !!csc,
+    };
+    this.customEnvCache = { at: Date.now(), env };
+    return env;
+  }
+
+  /** このファイルに合った、はじめのコマンド */
+  private defaultCustomCommand(doc: Doc, env: CustomRunEnv): string {
+    const win = this.sys.os === "windows";
+    const name = quoteArg(doc.name);
+    const stem = stripExt(doc.name);
+    const ext = extname(doc.name);
+    if (cLangOf(doc.name)) {
+      if (win && (env.clInPath || env.vcvars)) return `cl ${name}`;
+      const cc = ext === ".c" ? "gcc" : "g++";
+      return `${cc} ${name} -o ${quoteArg(win ? stem + ".exe" : stem)}`;
+    }
+    const table: Record<string, string> = {
+      ".cs": `csc ${name}`,
+      ".java": `javac ${name}`,
+      ".go": `go build ${name}`,
+      ".rs": `rustc ${name}`,
+      ".py": `${win ? "python" : "python3"} ${name}`,
+      ".js": `node ${name}`,
+      ".rb": `ruby ${name}`,
+      ".php": `php ${name}`,
+    };
+    return table[ext] ?? name;
+  }
+
+  /** 「コマンドで実行」：ダイアログでコマンドを書いてもらい、そのファイルのフォルダで実行する */
+  async customRunActive(id = this.activeId) {
+    const doc = this.docs.find((d) => d.id === id);
+    if (!doc) return;
+    // コマンドはファイルの名前で書くので、先に保存する
+    if (!doc.path || doc.dirty) await this.save(doc.id);
+    if (!doc.path) {
+      toast(t("customRun.needSave"), "info", 6000);
+      return;
+    }
+    const env = await this.customRunEnv();
+    const remembered = customRunSettings();
+    const choice = await customRunDialog({
+      fileName: doc.name,
+      folder: dirname(doc.path),
+      initial: suggestCustomRun(doc.path, doc.name, extname(doc.name), this.defaultCustomCommand(doc, env)),
+      recent: remembered.recent,
+      autoRun: remembered.autoRun,
+      autoFix: remembered.autoFix,
+      describe: (line, autoRun, autoFix) => this.describeCustomRun(doc, env, line, autoRun, autoFix),
+    });
+    if (!choice || !doc.path) return;
+    rememberCustomRun(doc.path, doc.name, extname(doc.name), choice.line, choice.autoRun, choice.autoFix);
+    await this.runCustomCommand(doc, env, choice);
+  }
+
+  /** ダイアログの下に出す説明（何を準備して、何を足して、何を続けて実行するか） */
+  private describeCustomRun(doc: Doc, env: CustomRunEnv, line: string, autoRun: boolean, autoFix: boolean): string[] {
+    if (!line.trim()) return [t("customRun.descEmpty")];
+    const win = this.sys.os === "windows";
+    const a = analyze(line, { isWindows: win, cwdName: basename(dirname(doc.path ?? "")) });
+    const out: string[] = [];
+    if (a.tool === "msvc" && win && !env.clInPath) {
+      if (env.vcvars) out.push(t("customRun.descVcvars"));
+      else if (env.gpp || env.gcc) out.push(t("customRun.descGcc"));
+      else out.push(t("customRun.descNoCompiler"));
+    }
+    if (autoFix) {
+      const fix = charsetArgs(a, doc.encoding, doc.bom);
+      if (fix.note && !(a.tool === "msvc" && win && !env.clInPath && !env.vcvars)) out.push(t("customRun.descCharset", { arg: fix.note }));
+    }
+    const label = a.output ? (a.output.kind === "exe" ? a.output.path : `java ${a.output.mainClass}`) : "";
+    if (a.output && a.chained) out.push(t("customRun.descChained"));
+    else if (a.output && autoRun) out.push(t("customRun.descThenRun", { name: label }));
+    else if (a.output) out.push(t("customRun.descCompileOnly"));
+    else if (a.tool === "other") out.push(t("customRun.descAsIs"));
+    else out.push(t("customRun.descCompileOnly"));
+    const cp = outputCodePage(a, autoFix ? charsetArgs(a, doc.encoding, doc.bom).args : [], doc.encoding, doc.bom, this.ansiCodePage());
+    if (win && a.output && autoRun && !a.chained && cp !== 65001 && !(a.tool === "msvc" && !env.clInPath && !env.vcvars)) out.push(t("customRun.descCodePage", { cp: String(cp) }));
+    return out;
+  }
+
+  /** この Windows の「ANSI」のコードページ（日本語なら 932） */
+  private ansiCodePage(): number {
+    return codePageOf(this.sys.ansiEncoding ?? "shift_jis") ?? 932;
+  }
+
+  /** 書いてもらったコマンドを、そのファイルのフォルダで実行する（できたプログラムも続けて実行） */
+  private async runCustomCommand(doc: Doc, env: CustomRunEnv, choice: CustomRunChoice) {
+    const win = this.sys.os === "windows";
+    const cwd = dirname(doc.path!);
+    const a = analyze(choice.line, { isWindows: win, cwdName: basename(cwd) });
+    let line = choice.line;
+    let extra: string[] = [];
+    if (choice.autoFix) {
+      extra = charsetArgs(a, doc.encoding, doc.bom).args;
+      line = insertAfterProgram(line, extra);
+    }
+    let output = a.output;
+    let codePage = outputCodePage(a, extra, doc.encoding, doc.bom, this.ansiCodePage());
+    // \\サーバー\共有 のような場所には cmd の cd で移れないので、pushd で移る
+    const unc = win && cwd.startsWith("\\\\");
+    const goDir = unc ? `pushd "${cwd}" >nul` : `cd /d "${cwd}"`;
+    let pre = unc ? `${goDir} & ` : "";
+    let prefix = "";
+    const notes: string[] = [];
+    if (win) {
+      if (a.tool === "msvc" && !env.clInPath) {
+        if (env.vcvars) {
+          // 「開発者コマンドプロンプト」と同じ準備をしてから cl を使う
+          // vcvars64.bat は、%USERPROFILE%\source があるとそこへ移ることがあるので、元のフォルダに戻る
+          pre = `call "${env.vcvars}" >nul & ${goDir} & `;
+          notes.push(t("customRun.noteVcvars"));
+        } else {
+          // Visual Studio がないときは、g++・gcc で同じようにコンパイルする
+          const alt = await this.clToGccLine(a, cwd);
+          if (!alt) return;
+          line = alt.line;
+          output = alt.output;
+          prefix = alt.prefix;
+          codePage = 65001;
+          notes.push(t("customRun.noteGcc"), ...(alt.ignored.length ? [t("customRun.noteIgnored", { opts: alt.ignored.join(" ") })] : []));
+        }
+      } else if (a.tool === "gcc" || a.tool === "javac" || a.tool === "go" || a.tool === "rustc") {
+        const tc = a.tool === "gcc" ? RUN_TOOLS[/\+\+$/.test(a.program) ? "cpp" : "c"] : a.tool === "javac" ? RUN_TOOLS.java : a.tool === "go" ? RUN_TOOLS.go : RUN_TOOLS.rust;
+        const p = await this.ensureTools([tc]);
+        if (p === null) return;
+        prefix = p;
+      } else if (a.tool === "csc") {
+        const found = await tools.find(["csc"]).catch(() => null);
+        if (!found) {
+          toast(t("customRun.noCsc"), "warn", 7000);
+          return;
+        }
+        if (!found.inPath) prefix = `$env:Path = "${found.dir.replace(/[`$"]/g, (c) => "`" + c)};" + $env:Path; `;
+      }
+    }
+    if (output?.kind === "java") output = { ...output, mainClass: javaMainClass(this.editor.getText(doc.id), output.mainClass) };
+    const cmd = buildCustomRunCommand({
+      isWindows: win,
+      line,
+      pre,
+      prefix,
+      notes,
+      cwd,
+      output: choice.autoRun && !a.chained ? output : null,
+      codePage,
+      runningLabel: (name) => t("customRun.running", { name }),
+    });
+    this.lastRunDir = cwd;
+    await this.launchRun(cmd, cwd, { key: doc.id, name: doc.name });
+  }
+
+  /** Visual Studio がないときの cl → g++・gcc（void main・Shift_JIS も ▶ と同じように直す） */
+  private async clToGccLine(a: CmdAnalysis, cwd: string): Promise<{ line: string; output: CmdOutput; prefix: string; ignored: string[] } | null> {
+    const conv = clToGcc(a.args);
+    if (!conv.sources.length) {
+      toast(t("customRun.noVs"), "warn", 7000);
+      return null;
+    }
+    const lang: CLang = conv.compiler === "g++" ? "cpp" : "c";
+    const prefix = await this.ensureTools([RUN_TOOLS[lang]]);
+    if (prefix === null) return null;
+    const isAbs = (p: string) => /^([a-zA-Z]:[\\/]|[\\/])/.test(p);
+    const first = isAbs(conv.sources[0]) ? conv.sources[0] : join(cwd, conv.sources[0]);
+    const { plan } = await this.prepareC(lang, first, cwd, true);
+    const info = await this.compilerInfo(conv.compiler);
+    const wrapper = plan.voidMain ? plan.sources[plan.sources.length - 1] : null;
+    let out = conv.output ?? `${stripExt(basename(conv.sources[0]))}.exe`;
+    if (!/\.[^.\\/]+$/.test(out)) out += ".exe";
+    const parts = [
+      conv.compiler,
+      ...gccFlags({ lang, version: info.version, clang: info.clang, isWindows: true, voidMain: plan.voidMain }),
+      ...plan.quoteDirs.flatMap((d) => ["-iquote", d]),
+      ...plan.includeDirs.flatMap((d) => ["-I", d]),
+      "-static",
+      ...conv.flags,
+      plan.sources[0],
+      ...conv.sources.slice(1),
+      ...(wrapper ? [wrapper] : []),
+      "-o",
+      out,
+      ...conv.libs,
+    ];
+    return { line: parts.map(quoteArg).join(" "), output: { kind: "exe", path: out }, prefix, ignored: conv.ignored };
   }
 
   /** ファイルの中身をまるごとクリップボードへ */
@@ -2050,6 +2276,14 @@ export class App {
       if (resolved === null) return;
       cmd = resolved;
     }
+    const cwd = overrides?.fileDir && overrides.fileDir !== "." ? overrides.fileDir : overrides ? undefined : dirname(path);
+    this.lastRunDir = cwd ?? dirname(path);
+    await this.launchRun(cmd, cwd, who, cleanup);
+  }
+
+  /** 実行のコマンドに、始まりと終わりの印・終了コードの表示・後片付けを付けて、ターミナルで動かす */
+  private async launchRun(cmd: string, cwd: string | undefined, who?: { key: string; name: string }, cleanup?: string) {
+    const win = this.sys.os === "windows";
     // 出力の始まりと終わりに、画面には見えない印を付ける（前回の実行と比べるため）
     const mark = (name: string) => (win ? `Write-Host -NoNewline "$([char]27)]633;aizome-${name}$([char]7)"` : `printf '\\033]633;aizome-${name}\\007'`);
     if (win && settings.get("run.showFinished")) {
@@ -2060,8 +2294,6 @@ export class App {
     } else {
       cmd = `${mark("start")}; ${cmd}; ${mark("end")}${this.cleanupCommand(cleanup)}`;
     }
-    const cwd = overrides?.fileDir && overrides.fileDir !== "." ? overrides.fileDir : overrides ? undefined : dirname(path);
-    this.lastRunDir = cwd ?? dirname(path);
     await this.terminal.run(cmd, cwd, who);
   }
 
@@ -3252,6 +3484,7 @@ export class App {
       reg("terminal.newPowerShell", "cmd.newPowerShell", () => this.terminal.openShell("powershell"), undefined, true);
     }
     reg("run.file", "cmd.run", () => this.runActive(), "F5", true);
+    reg("run.custom", "cmd.customRun", () => this.customRunActive(), "Mod-F5", true);
     reg("editor.goToLine", "cmd.goToLine", () => this.goToLine(), "Mod-G");
     // 拡張機能用：commands.execute("editor.goToLineNumber", 行, 列)
     commands.register({

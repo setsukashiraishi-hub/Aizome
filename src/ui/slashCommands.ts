@@ -225,6 +225,7 @@ export function registerBuiltinSlash(d: SlashDeps) {
     cmd("step", ["ステップ", "すてっぷ", "1回ずつ", "次の回", "その時点", "step"], "run.stepNext", G.run, "chevron", "その行が何回目に動いた瞬間の値・出力を 1 回ずつ見る（F7 / Shift+F7）"),
     cmd("values", ["値", "あたい", "値を見る", "変数", "へんすう", "中身", "なかみ", "トレース", "trace", "デバッグ", "debug", "atai"], "run.trace", G.run, "eye", "行ごとに変数の値を記録しながら実行して、行の右に表示（Python）"),
     cmd("run", ["実行", "じっこう", "jikkou", "jikko", "うごかす", "動かす", "F5"], "run.file", G.run, "play"),
+    cmd("customrun", ["コマンドで実行", "こまんどでじっこう", "指定して実行", "していしてじっこう", "コンパイル", "こんぱいる", "cl", "gcc", "javac", "csc"], "run.custom", G.run, "terminal", "cl 〇〇.cpp user32.lib のように、コンパイルのコマンドを自分で書いて実行（Ctrl+F5）"),
     cmd("terminal", ["ターミナル", "たーみなる", "端末", "ta-minaru"], "terminal.toggle", G.run, "terminal"),
     cmd("newterm", ["新しいターミナル", "あたらしいたーみなる"], "terminal.new", G.run, "terminal"),
     cmd("copyall", ["全部コピー", "ぜんぶこぴー", "まるごとコピー", "まるごとこぴー", "コピー", "こぴー", "copy"], "edit.copyAll", G.file, "copy", "開いているファイルの中身を、1 回でまるごとコピー"),
