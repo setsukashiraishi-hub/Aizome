@@ -889,3 +889,297 @@ export * from "./⟨utils.js⟩";
 
 ## このファイルの場所（import.meta） | import.meta url dirname 場所
 const ⟨here⟩ = new URL(".", import.meta.url);
+
+;; ── 0.66.0 で追加（Node.js の入力・ブラウザの実行・ゲーム・p5.js など）
+
+@ Node.js
+## キーボードから 1 行ずつ入力を受け取る（くり返し） | readline on line 入力 くりかえし Node.js
+const readline = require("readline");
+const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+
+rl.on("line", (⟨line⟩) => {
+    ⟨console.log("入力:", line);⟩
+});
+
+## await で入力を待つ（readline/promises） | readline promises await question 入力
+import * as readline from "node:readline/promises";
+import { stdin as input, stdout as output } from "node:process";
+
+const rl = readline.createInterface({ input, output });
+const ⟨name⟩ = await rl.question("⟨名前は？⟩ ");
+console.log(`こんにちは、${⟨name⟩}`);
+rl.close();
+
+## 数を入力してもらう | 入力 数 Number readline 計算
+const rl = require("readline").createInterface({ input: process.stdin, output: process.stdout });
+
+rl.question("⟨数を入力してください：⟩", (answer) => {
+    const ⟨n⟩ = Number(answer);
+    if (Number.isNaN(⟨n⟩)) console.log("数ではありません");
+    else console.log(⟨n⟩ * 2);
+    rl.close();
+});
+
+## コマンドから渡された引数を使う | process.argv 引数 コマンドライン
+const [⟨first⟩, ⟨second⟩] = process.argv.slice(2);
+console.log(⟨first⟩, ⟨second⟩);  // node app.js A B → A B
+
+## ファイルを 1 行ずつ処理する | readFileSync split 行 ファイル
+const { readFileSync } = require("fs");
+
+const lines = readFileSync("⟨data.txt⟩", "utf8").split(/\r?\n/);
+for (const ⟨line⟩ of lines) {
+    ⟨console.log(line);⟩
+}
+
+## JSON ファイルを読んで、書きかえて保存する | JSON readFileSync writeFileSync 保存 設定 カウント
+const fs = require("fs");
+
+const ⟨data⟩ = JSON.parse(fs.readFileSync("⟨data.json⟩", "utf8"));
+⟨data.count = (data.count ?? 0) + 1;⟩
+fs.writeFileSync("⟨data.json⟩", JSON.stringify(⟨data⟩, null, 2));
+
+## ファイルがあるときだけ読む | existsSync ファイル 確認
+const fs = require("fs");
+
+if (fs.existsSync("⟨save.json⟩")) {
+    const ⟨saved⟩ = JSON.parse(fs.readFileSync("⟨save.json⟩", "utf8"));
+}
+
+## 簡単な Web サーバーを作る（http） | http createServer サーバー localhost
+const http = require("http");
+
+const server = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<h1>⟨こんにちは⟩</h1>");
+});
+server.listen(⟨3000⟩, () => console.log("http://localhost:⟨3000⟩ で動いています"));
+
+## Express で Web サーバーを作る | express サーバー API npm
+// 先に：npm install express
+const express = require("express");
+const app = express();
+
+app.get("⟨/⟩", (req, res) => {
+    res.send("⟨こんにちは⟩");
+});
+app.listen(⟨3000⟩, () => console.log("http://localhost:⟨3000⟩"));
+
+## 終わるまで少し待ってから終了 | process.exit 終了 終わる
+setTimeout(() => {
+    process.exit(⟨0⟩);
+}, ⟨1000⟩);
+
+@ ブラウザで動かす
+## HTML から JavaScript を読みこむ | script src defer HTML 読みこむ
+<script src="⟨app.js⟩" defer></script>
+
+## HTML ができてから動かす（defer を付けないとき） | DOMContentLoaded 読みこみ null
+document.addEventListener("DOMContentLoaded", () => {
+    ⟨⟩
+});
+
+## ボタンを押したら数を増やす | クリック カウント ボタン 増やす
+let ⟨count⟩ = 0;
+const ⟨button⟩ = document.querySelector("⟨#plus⟩");
+const ⟨label⟩ = document.querySelector("⟨#count⟩");
+
+⟨button⟩.addEventListener("click", () => {
+    ⟨count⟩++;
+    ⟨label⟩.textContent = ⟨count⟩;
+});
+
+## 入力した文字をすぐ表示する | input イベント 入力欄 リアルタイム
+const ⟨input⟩ = document.querySelector("⟨#name⟩");
+const ⟨out⟩ = document.querySelector("⟨#out⟩");
+
+⟨input⟩.addEventListener("input", () => {
+    ⟨out⟩.textContent = `こんにちは、${⟨input⟩.value}`;
+});
+
+## TODO リスト（追加・保存） | TODO リスト localStorage 追加 保存
+const ⟨list⟩ = document.querySelector("⟨#list⟩");
+const ⟨form⟩ = document.querySelector("⟨#form⟩");
+const todos = JSON.parse(localStorage.getItem("todos") ?? "[]");
+
+function render() {
+    ⟨list⟩.replaceChildren(...todos.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+}
+
+⟨form⟩.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const text = ⟨form⟩.elements.⟨todo⟩.value.trim();
+    if (!text) return;
+    todos.push(text);
+    localStorage.setItem("todos", JSON.stringify(todos));
+    ⟨form⟩.reset();
+    render();
+});
+render();
+
+## カウントダウンを表示する | カウントダウン タイマー setInterval 残り
+let ⟨rest⟩ = ⟨10⟩;
+const ⟨label⟩ = document.querySelector("⟨#timer⟩");
+
+const timer = setInterval(() => {
+    ⟨rest⟩--;
+    ⟨label⟩.textContent = ⟨rest⟩;
+    if (⟨rest⟩ <= 0) {
+        clearInterval(timer);
+        ⟨label⟩.textContent = "⟨おわり！⟩";
+    }
+}, 1000);
+
+## たくさんのボタンのクリックをまとめて受け取る | イベント 委任 closest data
+document.querySelector("⟨#buttons⟩").addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    console.log(btn.dataset.⟨id⟩);
+});
+
+## ダークモードを切り替える | ダークモード classList toggle 色
+document.querySelector("⟨#theme⟩").addEventListener("click", () => {
+    document.body.classList.toggle("dark");
+});
+// CSS：body.dark { background: #111; color: #eee; }
+
+## 小窓（dialog）を開く・閉じる | dialog showModal モーダル ダイアログ
+const ⟨dialog⟩ = document.querySelector("⟨dialog⟩");
+document.querySelector("⟨#open⟩").addEventListener("click", () => ⟨dialog⟩.showModal());
+document.querySelector("⟨#close⟩").addEventListener("click", () => ⟨dialog⟩.close());
+
+## 文章を読み上げる | speechSynthesis 読み上げ 音声
+const voice = new SpeechSynthesisUtterance("⟨こんにちは⟩");
+voice.lang = "ja-JP";
+speechSynthesis.speak(voice);
+
+## 日付を日本語の形で表示 | Intl DateTimeFormat 日付 曜日 和暦
+new Intl.DateTimeFormat("ja-JP", { dateStyle: "full" }).format(new Date());  // 2025年5月1日木曜日
+
+@ ゲーム（canvas）
+## ゲームの基本の形（動かして描く） | ゲーム canvas requestAnimationFrame ループ 描く
+const canvas = document.querySelector("⟨canvas⟩");
+const ctx = canvas.getContext("2d");
+const player = { x: 50, y: 50, size: 20, speed: 3 };
+const keys = {};
+
+addEventListener("keydown", (e) => (keys[e.key] = true));
+addEventListener("keyup", (e) => (keys[e.key] = false));
+
+function update() {
+    if (keys.ArrowRight) player.x += player.speed;
+    if (keys.ArrowLeft) player.x -= player.speed;
+    if (keys.ArrowUp) player.y -= player.speed;
+    if (keys.ArrowDown) player.y += player.speed;
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "⟨tomato⟩";
+    ctx.fillRect(player.x, player.y, player.size, player.size);
+}
+
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+loop();
+
+## 円どうしがぶつかったか | 当たり判定 円 距離 hypot
+function hit(⟨a⟩, ⟨b⟩) {
+    return Math.hypot(⟨a⟩.x - ⟨b⟩.x, ⟨a⟩.y - ⟨b⟩.y) < ⟨a⟩.r + ⟨b⟩.r;
+}
+
+## 画面の外に出ないようにする | はみ出し 範囲 clamp 壁
+⟨player⟩.x = Math.max(0, Math.min(canvas.width - ⟨player⟩.size, ⟨player⟩.x));
+
+## 時間で動かす（パソコンの速さに左右されない） | 経過時間 dt フレーム
+let last = performance.now();
+function loop(now) {
+    const dt = (now - last) / 1000;  // 前の画面からの秒数
+    last = now;
+    ⟨player.x += 120 * dt;⟩  // 1 秒に 120 ピクセル
+    requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+## ゲームのキャラクターのクラス | class キャラクター 敵 ゲーム
+class ⟨Player⟩ {
+    constructor(x, y) {
+        this.x = x;
+        this.y = y;
+        this.hp = ⟨100⟩;
+    }
+
+    move(dx, dy) {
+        this.x += dx;
+        this.y += dy;
+    }
+
+    damage(n) {
+        this.hp = Math.max(0, this.hp - n);
+        return this.hp === 0;  // たおれたら true
+    }
+}
+
+@ p5.js
+## p5.js の基本（setup と draw） | p5 setup draw createCanvas 絵
+function setup() {
+    createCanvas(⟨400⟩, ⟨400⟩);
+}
+
+function draw() {
+    background(⟨220⟩);
+    circle(mouseX, mouseY, ⟨50⟩);
+}
+
+## p5.js でクリックしたら色を変える | p5 mousePressed クリック 色
+let ⟨c⟩ = "white";
+
+function setup() {
+    createCanvas(400, 400);
+}
+
+function draw() {
+    background(⟨c⟩);
+}
+
+function mousePressed() {
+    ⟨c⟩ = color(random(255), random(255), random(255));
+}
+
+@ エラーとテスト
+## 自分でエラーの種類を作る | Error class 継承 エラー 独自
+class ⟨InputError⟩ extends Error {
+    constructor(message) {
+        super(message);
+        this.name = "⟨InputError⟩";
+    }
+}
+
+throw new ⟨InputError⟩("⟨数を入れてください⟩");
+
+## エラーの種類で分ける | instanceof catch エラー 種類
+try {
+    ⟨⟩
+} catch (err) {
+    if (err instanceof ⟨TypeError⟩) {
+        console.log("型のまちがい:", err.message);
+    } else {
+        throw err;
+    }
+}
+
+## 時間がかかりすぎたら通信をやめる | AbortController timeout fetch 中止
+const res = await fetch("⟨https://example.com/api⟩", { signal: AbortSignal.timeout(⟨5000⟩) });
+
+## かんたんなテスト（console.assert） | テスト assert 確かめる
+console.assert(⟨add(1, 2)⟩ === ⟨3⟩, "⟨add がおかしい⟩");
+
+## 小数の計算の誤差に気をつけて比べる | 誤差 0.1 0.2 EPSILON 小数 比べる
+Math.abs(⟨a⟩ - ⟨b⟩) < Number.EPSILON;  // 0.1 + 0.2 と 0.3 を比べるとき
+
+## 大きな整数を正確に計算する（BigInt） | BigInt 大きい 整数 桁
+const ⟨big⟩ = ⟨2n⟩ ** ⟨100n⟩;
+console.log(⟨big⟩.toString());

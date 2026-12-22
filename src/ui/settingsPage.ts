@@ -344,6 +344,16 @@ function sections(): Section[] {
           ]),
           t("feat.cCompiler.help"),
         ),
+        row(
+          t("feat.jsTarget"),
+          select("run.jsTarget", [
+            { value: "auto", label: t("feat.jsTarget.auto") },
+            { value: "node", label: t("feat.jsTarget.node") },
+            { value: "browser", label: t("feat.jsTarget.browser") },
+          ]),
+          t("feat.jsTarget.help"),
+        ),
+        row(t("feat.apiHelp"), toggle("editor.apiHelp"), t("feat.apiHelp.help"), true),
         row(t("feat.run_showFinished"), toggle("run.showFinished"), undefined, true),
         row(t("feat.showTime"), toggle("run.showTime"), undefined, true),
         row(t("feat.watch"), toggle("run.watch"), t("feat.watch.help"), true),

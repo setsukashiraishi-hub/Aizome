@@ -34,7 +34,7 @@ import { dictBook } from "./ui/dictBook";
 import { toSnippetTemplate } from "./dict";
 import { aiRewrite } from "./ui/aiRewrite";
 import { renderMarkdown } from "./ui/markdown";
-import { PagePreview, previewKind } from "./ui/pagePreview";
+import { PagePreview, previewKind, previewRelPath, type ConsoleEntry, type PageError, type PreviewTarget } from "./ui/pagePreview";
 import { invoke } from "@tauri-apps/api/core";
 import { initAppearance, zoomBy } from "./ui/appearance";
 import { menu, type MenuItem } from "./ui/menu";
@@ -69,6 +69,7 @@ import { copyEncoding, fixCodingDeclaration, needsUtf8Copy } from "./run/sourceE
 import { csKind, csProjectDirName, csProjectXml, usesFileDirectives } from "./run/csProject";
 import { gccFlags, majorVersion, type CLang } from "./run/cBuild";
 import { exeName, planC, type CIo, type CPlan } from "./run/cPlan";
+import { htmlScripts, isModuleScript, libraryNamesFromSrc, setJsExtraGlobals, topLevelNames } from "./js/projectGlobals";
 import {
   SOURCE_EXTS,
   analyze,
@@ -95,6 +96,11 @@ import {
 import { customRunSettings, rememberCustomRun, suggestCustomRun } from "./run/customRunStore";
 import { customRunDialog, type CustomRunChoice } from "./ui/customRunDialog";
 import { instrument, parseTraceLog, splitLineOutputs, traceLangOf, type TraceLang } from "./run/instrument";
+import { instrumentJs, mapColumn } from "./js/instrument";
+import { PrettierError, prettierCan, prettierFormat } from "./editor/prettier";
+import { buildJsTrace, parseJsTraceLog, type JsLogEvent } from "./js/traceLog";
+import { CAPTURE_TAG, chooseJsTarget, injectHead, jsEnvironment, normalizeRel, runnerPage, scriptSrcs, type JsEnv } from "./js/browserRun";
+import { explainJsRuntime } from "./js/errors";
 import { TRACER_PY, busiestLine, enclosingLoops, formatTrace, loopPositions, stepLoop, stepTimes, type TraceResult } from "./run/trace";
 import { inferBusy, onInferBusy } from "./editor/inferState";
 import { definitionSearchRegex, setDefinitionFallback } from "./editor/definition";
@@ -202,6 +208,32 @@ export class App {
   private previewEl!: HTMLElement;
   private editorArea!: HTMLElement;
   private previewOn = false;
+  /**
+   * JavaScript を「ブラウザで実行」しているもの（右のプレビューに出す）。
+   * scriptRel：ページから見たスクリプトの道すじ　host：そのスクリプトを読みこむ HTML（なければ実行用のページを作った）
+   * trace：「値を見る」で動かしているときの記録
+   */
+  private jsRun: {
+    docId: string;
+    runId: number;
+    html: string;
+    files: Record<string, string>;
+    dir: string | null;
+    scriptRel: string;
+    name: string;
+    host: string | null;
+    trace: {
+      events: JsLogEvent[];
+      startText: string;
+      colMap: Record<number, [number, number][]>;
+      error: TraceResult["error"];
+      timer: number;
+      applied: boolean;
+      stale: boolean;
+    } | null;
+  } | null = null;
+  private jsRunSeq = 0;
+  private nodeCheck: { at: number; ok: boolean } | null = null;
   private pagePreview!: PagePreview;
   private previewTimer: number | undefined;
   private autoSaveTimer: number | undefined;
@@ -682,10 +714,17 @@ export class App {
     this.pagePreview = new PagePreview({
       onClose: () => {
         this.previewOn = false;
+        // 閉じたら、動いているページ（タイマー・音）も止める
+        this.pagePreview.stop();
+        if (this.jsRun?.trace) window.clearTimeout(this.jsRun.trace.timer);
+        this.jsRun = null;
         this.renderPreview();
         this.renderBreadcrumbs();
       },
       openExternal: (path) => void invoke("preview_open_external", { path }).catch((e) => toast(String(e), "error")),
+      onError: (err, target) => this.onPageError(err, target),
+      onTrace: (recs, target) => this.onPageTrace(recs, target),
+      openLocation: (at, target) => void this.openPageLocation(at, target),
     });
     this.previewEl = this.pagePreview.el;
     this.editorArea = h("div", { class: "editor-area" }, this.editorMount, this.previewEl, this.welcomeEl);
@@ -704,6 +743,7 @@ export class App {
 
     this.editor.mount(this.editorMount);
     startClipWatch();
+    bus.on("npm:install", ({ pkg }) => void this.npmInstall(pkg));
     bus.on("pip:install", async ({ pkg }) => {
       const win = this.sys.os === "windows";
       const py = await this.resolvePython((win ? "python" : "python3") + " ");
@@ -1180,6 +1220,7 @@ export class App {
     this.renderBreadcrumbs();
     this.renderPreview();
     this.saveSession();
+    void this.refreshJsGlobals(doc);
   }
 
   /** 「値を見る」の結果を、今の表示（値／出力）とステップの位置に合わせて行の右に出す */
@@ -1384,8 +1425,8 @@ export class App {
       tools.append(this.sideSwitch());
       // このファイルを実行する（押すと、先にこのがわが「今のファイル」になる）
       const act = (fn: () => unknown) => () => void fn();
-      // HTML・Markdown・SVG は、出来上がったページを見られる
-      if (this.previewKindOf(doc)) {
+      // HTML・Markdown・SVG は、出来上がったページを見られる（ブラウザで実行した JavaScript も）
+      if (this.previewKindOf(doc) || this.jsRun?.docId === doc.id) {
         const on = this.previewOn && doc.id === this.activeId;
         tools.append(
           h(
@@ -1747,24 +1788,38 @@ export class App {
     return doc ? previewKind(doc.path ?? doc.name) : null;
   }
 
+  /** 画面が暗い色か（Markdown・実行用のページも合わせる） */
+  private isDark(): boolean {
+    const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number) ?? [255, 255, 255];
+    return bg[0] * 0.3 + bg[1] * 0.59 + bg[2] * 0.11 < 128;
+  }
+
   private renderPreview() {
     const doc = this.activeDoc();
     const kind = this.previewKindOf(doc);
-    const show = this.previewOn && !!kind;
+    const run = doc && this.jsRun?.docId === doc.id ? this.jsRun : null;
+    const show = this.previewOn && (!!kind || !!run);
     this.previewEl.hidden = !show;
     this.editorArea.classList.toggle("with-preview", show);
-    if (!show || !doc || !kind) return;
-    // 画面が暗い色なら、Markdown のページも暗い色で
-    const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number) ?? [255, 255, 255];
-    const dark = bg[0] * 0.3 + bg[1] * 0.59 + bg[2] * 0.11 < 128;
+    if (!show || !doc) return;
+    const dark = this.isDark();
+    // JavaScript をブラウザで実行しているファイル：実行したときのページ（書きかえても、次に実行するまでそのまま）
+    if (run) {
+      void this.pagePreview.show({ docId: doc.id, kind: "html", text: "", title: run.name, dir: run.dir, root: this.root ?? null, path: null, html: run.html, files: run.files, runId: run.runId }, dark);
+      return;
+    }
+    if (!kind) return;
+    const dir = doc.path ? dirname(doc.path) : null;
     void this.pagePreview.show(
-      { docId: doc.id, kind, text: this.editor.getText(doc.id), title: doc.name, dir: doc.path ? dirname(doc.path) : null, root: this.root ?? null, path: doc.path ?? null },
+      // HTML が読みこむ CSS・スクリプトも、保存前の中身で
+      { docId: doc.id, kind, text: this.editor.getText(doc.id), title: doc.name, dir, root: this.root ?? null, path: doc.path ?? null, files: kind === "html" ? this.unsavedFilesUnder(dir, [doc.id]) : undefined },
       dark,
     );
   }
 
   private togglePreview() {
-    if (!this.previewKindOf(this.activeDoc())) {
+    const active = this.activeDoc();
+    if (!this.previewKindOf(active) && !(active && this.jsRun?.docId === active.id)) {
       toast(t("preview.onlyMarkdown"), "info");
       return;
     }
@@ -1852,7 +1907,51 @@ export class App {
     bus.emit("file:saved", { path });
     this.saveSession();
     void this.refreshGit();
+    // JavaScript：同じフォルダのほかのタブのチェックに使う名前を作り直す
+    if (/\.(m|c)?js$|\.html?$/i.test(path)) {
+      const dir = dirname(path);
+      for (const k of [...this.jsGlobalsAt.keys()]) if (k.startsWith(dir + "\u0000")) this.jsGlobalsAt.delete(k);
+      for (const d of this.docs) if (d.path && d.id !== doc.id && dirname(d.path) === dir) void this.refreshJsGlobals(d);
+    }
     return true;
+  }
+
+  /** JavaScript：同じフォルダのほかの .js・HTML の <script> で作っている名前（「まだ作っていない名前」にしないため） */
+  private jsGlobalsAt = new Map<string, { at: number; names: Set<string> }>();
+  private async refreshJsGlobals(doc: Doc | undefined) {
+    if (!doc?.path || !/\.(m|c)?js$/i.test(doc.path)) return;
+    const dir = dirname(doc.path);
+    const key = `${dir}\u0000${doc.path}`;
+    const hit = this.jsGlobalsAt.get(key);
+    if (hit && Date.now() - hit.at < 15_000) {
+      setJsExtraGlobals(doc.id, hit.names);
+      return;
+    }
+    const names = new Set<string>();
+    try {
+      const entries = await fs.listDir(dir);
+      const files = entries.filter((e) => !e.isDir && e.path !== doc.path && /\.(m?js|html?)$/i.test(e.name)).slice(0, 40);
+      for (const f of files) {
+        let text = "";
+        try {
+          text = (await fs.readFileEnc(f.path)).text;
+        } catch {
+          continue;
+        }
+        if (text.length > 300_000) continue;
+        if (/\.m?js$/i.test(f.name)) {
+          if (!isModuleScript(text)) for (const n of topLevelNames(text)) names.add(n);
+        } else {
+          const { inline, srcs } = htmlScripts(text);
+          for (const code of inline) for (const n of topLevelNames(code)) names.add(n);
+          for (const src of srcs) for (const n of libraryNamesFromSrc(src)) names.add(n);
+        }
+      }
+    } catch {
+      /* 読めないフォルダ */
+    }
+    this.jsGlobalsAt.set(key, { at: Date.now(), names });
+    setJsExtraGlobals(doc.id, names);
   }
 
   async closeDoc(id = this.activeId) {
@@ -1873,6 +1972,12 @@ export class App {
       if (answer === "save" && !(await this.save(doc.id))) return;
     }
     const index = this.docs.indexOf(doc);
+    // ブラウザで動かしていたページは止める
+    if (this.jsRun?.docId === doc.id) {
+      if (this.jsRun.trace) window.clearTimeout(this.jsRun.trace.timer);
+      this.jsRun = null;
+      this.pagePreview.stop();
+    }
     this.docs.splice(index, 1);
     this.editor.close(doc.id);
     if (this.activeId === doc.id) {
@@ -2013,6 +2118,27 @@ export class App {
       toast(t("run.noFile"), "info");
       return;
     }
+    // HTML：右のプレビューで開き直す（スクリプトの console・エラーは下のコンソールに出る）
+    if (this.previewKindOf(doc) === "html") {
+      this.previewOn = true;
+      this.renderPreview();
+      this.pagePreview.clearConsole();
+      this.pagePreview.note(t("jsrun.started", { name: doc.name, when: new Date().toLocaleTimeString() }));
+      this.pagePreview.reload();
+      this.pagePreview.openConsole();
+      this.renderBreadcrumbs();
+      toast(t("jsrun.htmlRun"), "info", 3000);
+      return;
+    }
+    // JavaScript：document・alert などを使うならブラウザで
+    if (this.isJsFile(doc)) {
+      const plan = await this.jsTargetFor(doc);
+      if (plan.target === "browser") {
+        if (plan.noNode) toast(t("jsrun.noNode"), "info", 6000);
+        await this.runJsInBrowser(doc, false, plan);
+        return;
+      }
+    }
     const target = await this.prepareRunTarget(doc);
     if (target) {
       this.editor.showRunErrors(doc.id, []);
@@ -2081,6 +2207,14 @@ export class App {
       return;
     }
     const ext = extname(this.appliedName.get(doc.id) ?? this.effectiveName(doc));
+    // JavaScript：ブラウザで動かすコードは、右のプレビューで動かしながら記録する（ページを操作すると値が増える）
+    if (this.isJsFile(doc)) {
+      const plan = await this.jsTargetFor(doc);
+      if (plan.target === "browser") {
+        await this.runJsInBrowser(doc, true, plan);
+        return;
+      }
+    }
     if (ext !== ".py" && ext !== ".pyw") {
       const lang = traceLangOf(ext);
       if (!lang) {
@@ -2138,13 +2272,21 @@ export class App {
   }
 
   /** 記録した値を、行の右に出す（どの言語でも） */
-  private applyTrace(docId: string, result: TraceResult, startText: string) {
+  private applyTrace(docId: string, result: TraceResult, startText: string, opts: { quiet?: boolean } = {}) {
     if (!this.docs.some((d) => d.id === docId)) return;
     if (this.editor.getText(docId) !== startText) {
       toast(t("trace.changed"), "warn", 6000);
       return;
     }
     const values = formatTrace(result);
+    // ブラウザで動かしている間の更新（静かに）：ほかのファイルを見ていれば、そちらはそのまま
+    if (opts.quiet) {
+      this.traceRaw.set(docId, result);
+      setLastRun(docId, result, startText);
+      this.valuesShown.add(docId);
+      if (this.activeId === docId) this.refreshTrace(docId, false);
+      return;
+    }
     if (this.activeId !== docId) this.activate(docId);
     this.traceRaw.set(docId, result);
     // 自動判定でも使えるように、そのときのコードといっしょに覚えておく（書きかえても、変えていない行は使える）
@@ -2158,8 +2300,8 @@ export class App {
     toast(t(result.truncated ? "trace.truncated" : "trace.done", { n: String(values.size) }), result.error ? "warn" : "success", 7000);
   }
 
-  /** Python 以外の「値を見る」で、実行が終わるのを待っているもの（キーはタブの ID） */
-  private otherTraces = new Map<string, { log: string; dir: string; startText: string }>();
+  /** Python 以外の「値を見る」で、実行が終わるのを待っているもの（キーはタブの ID）。js：JavaScript の記録（JSON の行） */
+  private otherTraces = new Map<string, { log: string; dir: string; startText: string; js?: boolean }>();
 
   /**
    * Python 以外の「値を見る」：変数に値を入れる行のうしろに「記録する 1 文」を足したコピーを、一時的な場所で実行する。
@@ -2179,6 +2321,8 @@ export class App {
       toast(t("trace.unity"), "info", 9000);
       return;
     }
+    // JavaScript は本当の文法で読んで、戻り値・出力・this.x まで記録する（読めないときは今までのやり方で）
+    if (lang === "js" && /\.(m?js|cjs)$/i.test(target.path) && (await this.traceJsNode(doc, target, src))) return;
     const base = basename(target.path).replace(/\.aizome-run(?=\.)/, "");
     const dir = join(join(join(this.sys.home, ".aizome"), "trace-run"), String(Date.now()));
     const log = join(dir, "values.log");
@@ -2207,6 +2351,334 @@ export class App {
     toast(t("trace.runningOther"), "info", 5000);
   }
 
+  /**
+   * JavaScript の「値を見る」（Node.js）：記録を足したコピーを元のファイルの隣に置いて動かす
+   * （require・import の道すじや node_modules が、ふだんの実行と同じになるように）。記録は ~/.aizome/trace-run に書く
+   */
+  private async traceJsNode(doc: Doc, target: { path: string; cwd: string | null; cleanup?: string }, src: string): Promise<boolean> {
+    const ext = extname(target.path).toLowerCase();
+    const stem = stripExt(basename(target.path)).replace(/\.aizome-run$/, "");
+    const logDir = join(join(join(this.sys.home, ".aizome"), "trace-run"), String(Date.now()));
+    const log = join(logDir, "values.log");
+    const inst = instrumentJs(src, { target: "node", logPath: log, forceModule: ext === ".mjs" });
+    if (!inst) return false;
+    try {
+      await fs.createDir(logDir);
+    } catch {
+      return false;
+    }
+    let file = join(dirname(target.path), `${stem}.aizome-run${ext}`);
+    try {
+      await fs.writeFile(file, inst.code);
+    } catch {
+      // その場所に書けない（読み取り専用など）ときは、記録の場所に置く
+      file = join(logDir, `${stem}.aizome-run${ext}`);
+      try {
+        await fs.writeFile(file, inst.code);
+      } catch (err) {
+        toast(t("file.saveFailed", { name: basename(file), err: String(err) }), "error");
+        return true;
+      }
+    }
+    const startText = this.editor.getText(doc.id);
+    this.otherTraces.set(doc.id, { log, dir: logDir, startText, js: true });
+    this.editor.showValues(doc.id, null);
+    this.editor.showRunErrors(doc.id, []);
+    const cleanup = [...new Set([...(target.cleanup ?? "").split("\n"), file])].filter(Boolean).join("\n");
+    const fileDir = target.cwd ?? dirname(target.path);
+    await this.runPath(file, { fileDir, file, fileBase: file, fileNoExt: stripExt(file), fileBaseNoExt: stem }, cleanup, undefined, { key: doc.id, name: doc.name }, dirname(target.path));
+    this.pairRunsIfSplit();
+    toast(t("trace.runningJs"), "info", 5000);
+    return true;
+  }
+
+  // ───────── JavaScript をブラウザ（右のプレビュー）で動かす
+
+  // ───────── npm（パッケージを入れる・package.json のスクリプトを動かす）
+
+  /** いちばん近い package.json のあるフォルダ（今のファイルのフォルダから、開いているフォルダまでさかのぼる） */
+  private async npmDir(): Promise<string | null> {
+    const doc = this.activeDoc();
+    let dir = doc?.path ? dirname(doc.path) : this.root;
+    const stop = this.root;
+    for (let i = 0; dir && i < 12; i++) {
+      if (await fs.exists(join(dir, "package.json")).catch(() => false)) return dir;
+      if (stop && dir === stop) break;
+      const up = dirname(dir);
+      if (!up || up === dir) break;
+      dir = up;
+    }
+    return null;
+  }
+
+  /** npm install（pkg がなければ聞く。package.json がなければ、今のファイルのフォルダに作られる） */
+  async npmInstall(pkg?: string) {
+    const name = pkg ?? (await inputBox({ title: t("npm.installTitle"), placeholder: "lodash express" }))?.trim();
+    if (!name) return;
+    if (!/^[@\w./\s^~=<>-]+$/.test(name)) return toast(t("npm.badName", { name }), "warn", 5000);
+    const doc = this.activeDoc();
+    const dir = (await this.npmDir()) ?? (doc?.path ? dirname(doc.path) : this.root);
+    if (!dir) return toast(t("npm.noFolder"), "info", 6000);
+    const prefix = settings.get("run.checkTools") ? await this.ensureTools([RUN_TOOLS.node]) : "";
+    if (prefix === null) return;
+    await this.terminal.run(`${prefix}npm install ${name}`, dir);
+    toast(t("npm.installing", { name, dir: basename(dir) }), "info", 5000);
+  }
+
+  /** package.json の scripts（npm run 〜）を選んで動かす */
+  async npmScripts() {
+    const dir = await this.npmDir();
+    type Act = { kind: "run"; name: string } | { kind: "install" } | { kind: "init" } | { kind: "add" };
+    const items: { label: string; detail?: string; hint?: string; value: Act }[] = [];
+    if (dir) {
+      let pkg: { scripts?: Record<string, string>; name?: string } = {};
+      try {
+        pkg = JSON.parse(await fs.readFile(join(dir, "package.json")));
+      } catch (err) {
+        toast(t("npm.badJson", { err: String(err) }), "warn", 7000);
+      }
+      for (const [name, cmd] of Object.entries(pkg.scripts ?? {})) items.push({ label: `npm run ${name}`, detail: cmd, value: { kind: "run", name } });
+      items.push({ label: t("npm.installAll"), detail: t("npm.installAllHelp"), value: { kind: "install" } });
+    } else {
+      items.push({ label: t("npm.init"), detail: t("npm.initHelp"), value: { kind: "init" } });
+    }
+    items.push({ label: t("npm.add"), detail: t("npm.addHelp"), value: { kind: "add" } });
+    const pick = await quickPick(items, dir ? t("npm.pick", { dir: basename(dir) }) : t("npm.pickNone"));
+    if (!pick) return;
+    if (pick.kind === "add") return this.npmInstall();
+    const doc = this.activeDoc();
+    const where = dir ?? (doc?.path ? dirname(doc.path) : this.root);
+    if (!where) return toast(t("npm.noFolder"), "info", 6000);
+    const prefix = settings.get("run.checkTools") ? await this.ensureTools([RUN_TOOLS.node]) : "";
+    if (prefix === null) return;
+    const cmd = pick.kind === "run" ? `npm run ${pick.name}` : pick.kind === "install" ? "npm install" : "npm init -y";
+    await this.terminal.run(prefix + cmd, where);
+  }
+
+  /** JavaScript を、決めた場所で実行する（コマンドから） */
+  private async runJsWhere(where: "browser" | "node", trace: boolean) {
+    const doc = this.activeDoc();
+    if (!doc) return toast(t("run.noFile"), "info");
+    if (!this.isJsFile(doc)) return toast(t("jsrun.onlyJs"), "info", 5000);
+    if (where === "browser") {
+      const host = doc.path ? await this.findHostHtml(doc.path) : null;
+      await this.runJsInBrowser(doc, trace, { env: jsEnvironment(this.editor.getText(doc.id)), host });
+      return;
+    }
+    const target = await this.prepareRunTarget(doc);
+    if (!target) return;
+    this.editor.showRunErrors(doc.id, []);
+    await this.runPath(target.path, target.overrides, target.cleanup, await this.inputsFileFor(doc), { key: doc.id, name: doc.name });
+    this.pairRunsIfSplit();
+  }
+
+  /** 本当の文法で読める JavaScript のファイル（.js・.mjs・.cjs。言語の指定 ## js ## もふくむ） */
+  private isJsFile(doc: Doc): boolean {
+    return /\.(m|c)?js$/i.test(this.appliedName.get(doc.id) ?? this.effectiveName(doc));
+  }
+
+  /** Node.js が入っているか（2 分のあいだ覚えておく。調べられなければ入っていることにする） */
+  private async hasNode(): Promise<boolean> {
+    if (this.nodeCheck && Date.now() - this.nodeCheck.at < 120_000) return this.nodeCheck.ok;
+    let ok = true;
+    try {
+      ok = !!(await tools.find(["node"]));
+    } catch {
+      ok = true;
+    }
+    this.nodeCheck = { at: Date.now(), ok };
+    return ok;
+  }
+
+  /** 動かす場所（設定・コードの中身・このスクリプトを読みこむ HTML・Node.js があるか で決める） */
+  private async jsTargetFor(doc: Doc): Promise<{ target: "node" | "browser"; env: JsEnv | null; host: { path: string; dir: string; text: string; rel: string } | null; noNode: boolean }> {
+    const env = jsEnvironment(this.editor.getText(doc.id));
+    const setting = settings.get("run.jsTarget") ?? "auto";
+    const host = setting !== "node" && doc.path && !env?.node.length ? await this.findHostHtml(doc.path) : null;
+    let nodeOk = true;
+    if (setting === "auto" && env && !env.node.length && !env.browser.length && !env.p5 && !host) nodeOk = await this.hasNode();
+    return { target: chooseJsTarget(env, setting, nodeOk, !!host), env, host, noNode: !nodeOk };
+  }
+
+  /** このスクリプトを読みこんでいる HTML（同じフォルダか、1 つ上のフォルダ。index.html を先に） */
+  private async findHostHtml(jsPath: string): Promise<{ path: string; dir: string; text: string; rel: string } | null> {
+    const jsDir = dirname(jsPath);
+    const jsName = basename(jsPath);
+    const places: { dir: string; prefix: string }[] = [{ dir: jsDir, prefix: "" }];
+    const up = dirname(jsDir);
+    if (up && up !== jsDir) places.push({ dir: up, prefix: `${basename(jsDir)}/` });
+    for (const place of places) {
+      let entries: Awaited<ReturnType<typeof fs.listDir>>;
+      try {
+        entries = await fs.listDir(place.dir);
+      } catch {
+        continue;
+      }
+      const htmls = entries.filter((e) => !e.isDir && /\.html?$/i.test(e.name)).slice(0, 30);
+      htmls.sort((a, b) => Number(b.name.toLowerCase() === "index.html") - Number(a.name.toLowerCase() === "index.html"));
+      for (const e of htmls) {
+        const open = this.docs.find((d) => d.path === e.path);
+        let text: string;
+        if (open && this.editor.has(open.id)) text = this.editor.getText(open.id);
+        else {
+          try {
+            text = (await fs.readFileEnc(e.path)).text;
+          } catch {
+            continue;
+          }
+          if (text.length > 500_000) continue;
+        }
+        const rel = place.prefix + jsName;
+        if (scriptSrcs(text).some((src) => normalizeRel(src) === rel)) return { path: e.path, dir: place.dir, text, rel };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * ブラウザで実行する（trace なら値を記録しながら）。
+   * 読みこむ HTML があればその HTML ごと、なければスクリプトを読みこむだけのページを作る。編集中の中身（保存前でも）を使う
+   */
+  private async runJsInBrowser(doc: Doc, trace: boolean, plan?: { env: JsEnv | null; host: { path: string; dir: string; text: string; rel: string } | null }) {
+    const text = this.editor.getText(doc.id);
+    const name = basename(doc.path ?? doc.name);
+    const env = plan?.env ?? jsEnvironment(text);
+    let code = text;
+    let colMap: Record<number, [number, number][]> = {};
+    if (trace) {
+      const inst = instrumentJs(text, { target: "page", forceModule: /\.mjs$/i.test(name) });
+      if (!inst) {
+        toast(t("trace.nothing"), "info", 7000);
+        return;
+      }
+      code = inst.code;
+      colMap = inst.colMap;
+    }
+    const host = plan?.host ?? null;
+    const pageDir = host ? host.dir : doc.path ? dirname(doc.path) : null;
+    const scriptRel = host ? host.rel : doc.path ? basename(doc.path) : "main.js";
+    // 同じフォルダの、開いていて保存していないファイルも、編集中の中身で
+    const files: Record<string, string> = { ...this.unsavedFilesUnder(pageDir, [doc.id]), [scriptRel]: code };
+    const html = host
+      ? injectHead(host.text, CAPTURE_TAG)
+      : runnerPage({ script: scriptRel, title: name, module: !!env?.module || /\.mjs$/i.test(name), p5: !!env?.p5, dark: this.isDark() });
+    if (this.jsRun?.trace) window.clearTimeout(this.jsRun.trace.timer);
+    this.jsRun = {
+      docId: doc.id,
+      runId: ++this.jsRunSeq,
+      html,
+      files,
+      dir: pageDir,
+      scriptRel,
+      name,
+      host: host?.path ?? null,
+      trace: trace ? { events: [], startText: text, colMap, error: null, timer: 0, applied: false, stale: false } : null,
+    };
+    this.previewOn = true;
+    this.pagePreview.clearConsole();
+    this.pagePreview.openConsole();
+    const when = new Date().toLocaleTimeString();
+    this.pagePreview.note(host ? t("jsrun.startedHtml", { html: basename(host.path), name, when }) : t("jsrun.started", { name, when }));
+    if (trace) this.pagePreview.note(t("jsrun.tracing", { name }));
+    this.editor.showRunErrors(doc.id, []);
+    if (trace) this.editor.showValues(doc.id, null);
+    if (this.activeId !== doc.id) this.activate(doc.id);
+    this.renderPreview();
+    this.renderBreadcrumbs();
+    toast(t(trace ? "jsrun.toastTrace" : "jsrun.toastBrowser"), "info", 4500);
+  }
+
+  /** フォルダの中の、開いていて保存していないファイル（フォルダからの道すじ → 編集中の中身） */
+  private unsavedFilesUnder(dir: string | null, skip: string[] = []): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (!dir) return out;
+    const base = dir.replace(/[\\/]+$/, "");
+    for (const d of this.docs) {
+      if (!d.path || skip.includes(d.id) || !d.dirty || !this.editor.has(d.id)) continue;
+      if (!d.path.startsWith(base + "/") && !d.path.startsWith(base + "\\")) continue;
+      out[d.path.slice(base.length + 1).replace(/\\/g, "/")] = this.editor.getText(d.id);
+    }
+    return out;
+  }
+
+  /** ページの中の場所（URL）→ 開いているファイル（実行中のスクリプトなら、そのタブ） */
+  private docForPageUrl(url: string, target: PreviewTarget): { doc: Doc | null; path: string | null; traced: boolean } {
+    const rel = url ? previewRelPath(url, target.docId) : null;
+    const run = this.jsRun && this.jsRun.docId === target.docId ? this.jsRun : null;
+    if (run && rel === run.scriptRel) return { doc: this.docs.find((d) => d.id === run.docId) ?? null, path: null, traced: !!run.trace };
+    if (rel === null) return { doc: null, path: null, traced: false };
+    // HTML の中のスクリプト（index.html）は、その HTML のファイル
+    if (rel === "index.html") {
+      if (!run) return { doc: this.docs.find((d) => d.id === target.docId) ?? null, path: null, traced: false };
+      if (!run.host) return { doc: null, path: null, traced: false };
+      return { doc: this.docs.find((d) => d.path === run.host) ?? null, path: run.host, traced: false };
+    }
+    if (!target.dir) return { doc: null, path: null, traced: false };
+    const path = join(target.dir, rel);
+    return { doc: this.docs.find((d) => d.path === path) ?? null, path, traced: false };
+  }
+
+  /** ページで起きたエラー：日本語の説明を作り、そのファイルの行の右にも出す（値を見るなら記録にも入れる） */
+  private onPageError(err: PageError, target: PreviewTarget): { text: string; hint?: string } | null {
+    const { doc, traced } = this.docForPageUrl(err.file, target);
+    let col = err.col;
+    if (traced && this.jsRun?.trace && err.line) col = mapColumn(this.jsRun.trace.colMap, err.line, err.col);
+    const source = doc && this.editor.has(doc.id) ? this.editor.getText(doc.id) : undefined;
+    const message = err.type === "throw" ? err.message : `${err.type}: ${err.message}`;
+    const ex = explainJsRuntime({ line: err.line || null, message, type: err.type, lang: "js", col: col ? col - 1 : null }, source);
+    if (doc && err.line) {
+      this.editor.showRunErrors(doc.id, [{ ...ex, file: doc.name, line: err.line, col: col || null, detail: message, severity: "error" }]);
+      if (traced && this.jsRun?.trace && !this.jsRun.trace.error) {
+        this.jsRun.trace.error = { line: err.line, message, type: err.type, detail: message, col: col ? col - 1 : null, lang: "js" };
+        this.scheduleBrowserTrace(0);
+      }
+    }
+    return { text: ex.text, hint: ex.hint };
+  }
+
+  /** 「値を見る」の記録が届いた（ブラウザ） */
+  private onPageTrace(recs: unknown[], target: PreviewTarget) {
+    const run = this.jsRun;
+    if (!run?.trace || run.docId !== target.docId) return;
+    for (const r of recs) if (r && typeof r === "object") run.trace.events.push(r as JsLogEvent);
+    this.scheduleBrowserTrace(run.trace.applied ? 250 : 120);
+  }
+
+  private scheduleBrowserTrace(delay: number) {
+    const tr = this.jsRun?.trace;
+    if (!tr || tr.timer) return;
+    tr.timer = window.setTimeout(() => {
+      tr.timer = 0;
+      const run = this.jsRun;
+      if (!run || run.trace !== tr || tr.stale) return;
+      if (this.editor.getText(run.docId) !== tr.startText) {
+        tr.stale = true;
+        toast(t("trace.changed"), "warn", 6000);
+        return;
+      }
+      const result = buildJsTrace(tr.events);
+      if (tr.error) result.error = tr.error;
+      this.applyTrace(run.docId, result, tr.startText, { quiet: tr.applied });
+      tr.applied = true;
+    }, delay);
+  }
+
+  /** コンソールの「app.js:12」を押した：そのファイルのその行へ */
+  private async openPageLocation(at: NonNullable<ConsoleEntry["at"]>, target: PreviewTarget) {
+    if (at.traced && this.jsRun) {
+      if (this.activeId !== this.jsRun.docId) this.activate(this.jsRun.docId);
+      this.editor.goTo(at.line, 1);
+      this.editor.focus();
+      return;
+    }
+    const { doc, path } = this.docForPageUrl(at.file ?? "", target);
+    if (doc) {
+      if (this.activeId !== doc.id) this.activate(doc.id);
+      this.editor.goTo(at.line, at.col ?? 1);
+      this.editor.focus();
+    } else if (path) await this.openFile(path, at.line, at.col);
+  }
+
   /** Python 以外の「値を見る」の実行が終わったら、記録を読む */
   private async finishOtherTrace(key: string, marked: string) {
     const job = this.otherTraces.get(key);
@@ -2219,8 +2691,8 @@ export class App {
       text = "";
     }
     void fs.remove(job.dir).catch(() => {});
-    const result = parseTraceLog(text, splitLineOutputs(marked));
-    if (!Object.keys(result.lines).length) {
+    const result = job.js ? parseJsTraceLog(text) : parseTraceLog(text, splitLineOutputs(marked));
+    if (!Object.keys(result.lines).length && !result.error) {
       toast(t("trace.noRecords"), "warn", 9000);
       return;
     }
@@ -2946,7 +3418,25 @@ export class App {
       return false;
     };
     const lang = outlineLangOf(ext);
-    if (useExternal) {
+    // JavaScript・TypeScript・HTML・CSS・JSON・Markdown・YAML は、アプリの中の Prettier で（入れなくても使える）
+    if (prettierCan(ext)) {
+      try {
+        // 字下げはファイルに合わせる（タブで字下げしているファイルはタブのまま）
+        const tabs = /^\t/m.test(text) && !/^ {2,}\S/m.test(text);
+        const out = await prettierFormat(text, ext, tab, tabs);
+        if (out !== null) {
+          result = out;
+          used = "Prettier";
+        }
+      } catch (err) {
+        if (err instanceof PrettierError) {
+          toast(t("format.prettierFailed", { err: err.message, line: err.line ? String(err.line) : "?" }), "warn", 9000);
+          return;
+        }
+        console.warn("prettier", err);
+      }
+    }
+    if (useExternal && result === null) {
       if (lang === "python") {
         const py = await this.pythonProgram();
         if (py && !(await external(py.program, [...py.args, "-m", "black", "-q", "-"], "black"))) {
@@ -3606,6 +4096,12 @@ export class App {
     }
     reg("run.file", "cmd.run", () => this.runActive(), "F5", true);
     reg("run.custom", "cmd.customRun", () => this.customRunActive(), "Mod-F5", true);
+    // JavaScript の実行場所を、そのときだけ選ぶ（設定の「自動」とちがう場所で試したいとき）
+    reg("run.jsBrowser", "cmd.runJsBrowser", () => this.runJsWhere("browser", false), "Alt-F5", true);
+    reg("run.jsNode", "cmd.runJsNode", () => this.runJsWhere("node", false), undefined, true);
+    reg("run.jsBrowserTrace", "cmd.runJsBrowserTrace", () => this.runJsWhere("browser", true), "Alt-F6", true);
+    reg("npm.scripts", "cmd.npmScripts", () => this.npmScripts(), undefined, true);
+    reg("npm.install", "cmd.npmInstall", () => this.npmInstall(), undefined, true);
     reg("editor.goToLine", "cmd.goToLine", () => this.goToLine(), "Mod-G");
     // 拡張機能用：commands.execute("editor.goToLineNumber", 行, 列)
     commands.register({

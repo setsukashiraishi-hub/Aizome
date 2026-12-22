@@ -87,7 +87,7 @@ export function autoHoverValue(input: HoverInput): HoverOutput | null {
     const rand = /\bimport\s+random\b|\bfrom\s+random\s+import\b/.test(text) ? "・乱数は毎回同じ値に固定" : "";
     if (v && "value" in v) return { body: v.value, source: `● 実際に計算（${v.from} 行目）${rand}`, kind: "real" };
     if (v && "pending" in v) {
-      const what = sb.stop?.kind === "argv" ? "sys.argv" : "input()";
+      const what = sb.stop?.what ?? (sb.stop?.kind === "argv" ? "sys.argv" : "input()");
       return {
         body: "入力しだいで変わります（実行して入力すると決まります）",
         source: `● 実際に計算（${v.at ?? "?"} 行目の ${what} で止めました）`,

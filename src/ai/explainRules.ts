@@ -353,6 +353,23 @@ function python(line: string): string | null {
 
 // ───────── JavaScript / TypeScript
 
+/** s[open] の ( に対応する ) の位置（文字列の中のかっこは数えない。なければ -1） */
+function matchParen(s: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const end = s.indexOf(ch, i + 1);
+      if (end < 0) return -1;
+      i = end;
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")" && --depth === 0) return i;
+  }
+  return -1;
+}
+
 function js(line: string): string | null {
   const s = line.trim().replace(/;$/, "");
   let m: RegExpExecArray | null;
@@ -368,10 +385,48 @@ function js(line: string): string | null {
     const extra = [params.length ? `受け取るもの：${params.join("、")}` : "", m[3] && m[3].trim() !== "void" ? `返すもの：${typeLabel(m[3], "js")}` : ""].filter(Boolean).join("／");
     return `${name}定義します${extra ? `（${extra}）` : ""}`;
   }
-  if ((m = /^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?\(?([^)=]*)\)?\s*=>/.exec(s))) {
-    const params = splitArgs(m[2]).map(tsParam).filter(Boolean);
+  // const f = (a, b) => … ／ const f = x => …（arr.map((x) => …) のような呼び出しの中の => は関数を作る行ではない）
+  if ((m = /^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*(?::\s*[^=]+)?=\s*(?:async\s+)?(?:\(([^()]*)\)|([A-Za-z_$][\w$]*))\s*(?::\s*[^=]+?)?\s*=>/.exec(s))) {
+    const params = splitArgs(m[2] ?? m[3] ?? "").map(tsParam).filter(Boolean);
     return params.length ? `関数 ${m[1]} を定義します（受け取るもの：${params.join("、")}）` : `関数 ${m[1]} を定義します`;
   }
+  // const { readFileSync } = require("node:fs")
+  if ((m = /^(?:const|let|var)\s+\{\s*([^}]+?)\s*\}\s*=\s*require\(["'](.+)["']\)$/.exec(s))) {
+    const mean = moduleMeaning(m[2].replace(/^node:/, ""), "js");
+    return `${m[2]}${mean ? `（${mean}）` : ""} から ${cut(m[1], 24)} を使えるようにします`;
+  }
+  // 次の行からが「あとで動かす処理」になる書き方（rl.question・rl.on・then・setTimeout・app.get など）
+  if ((m = /^(?:\w+\.)*question\((.+?),\s*(?:async\s*)?\(?\s*(\w*)\s*\)?\s*=>\s*\{?$/.exec(s))) {
+    const q = stringLiteral(m[1].trim());
+    return `${q !== null ? `「${cut(q, 20)}」` : cut(m[1], 20)} と聞いて、入力されたら ${m[2] || "答え"} に入れて次の行からを動かします`;
+  }
+  if ((m = /^([\w.]+)\.on\(["'](line|data|close|end|error|connection|message)["'],\s*(?:async\s*)?(?:\(\s*([\w\s,]*)\)|(\w+))?\s*=>\s*\{?$/.exec(s))) {
+    const what: Record<string, string> = { line: "1 行入力されるたびに", data: "データが届くたびに", close: "閉じたら", end: "終わったら", error: "エラーが起きたら", connection: "つながってきたら", message: "メッセージが届いたら" };
+    const p = (m[3] ?? m[4] ?? "").trim();
+    return `${m[1]} で ${what[m[2]]}${p ? ` ${p} を受け取って` : ""}、次の行からを動かします`;
+  }
+  if ((m = /^\}?\)?\s*\.then\(\s*(?:async\s*)?(?:\(\s*([\w\s,]*)\)|(\w+))?\s*=>\s*\{?$/.exec(s))) {
+    const p = (m[1] ?? m[2] ?? "").trim();
+    return `終わったら${p ? ` ${p} を受け取って` : ""}、次の行からを動かします`;
+  }
+  if ((m = /^\}?\)?\s*\.catch\(\s*(?:\(\s*(\w*)\s*\)|(\w+))?\s*=>\s*\{?$/.exec(s))) return `失敗したら${m[1] || m[2] ? ` ${m[1] || m[2]} を受け取って` : ""}、次の行からを動かします`;
+  if ((m = /^setTimeout\(\s*(?:async\s*)?\(\s*\)\s*=>\s*\{?$/.exec(s))) return "少し待ってから、次の行からを動かします（待つ時間はこのかたまりの最後）";
+  if ((m = /^(?:const\s+\w+\s*=\s*)?setInterval\(\s*(?:async\s*)?\(\s*\)\s*=>\s*\{?$/.exec(s))) return "一定の時間ごとに、次の行からをくり返し動かします（間の時間はこのかたまりの最後）";
+  if ((m = /^(\w+)\.(get|post|put|patch|delete)\(["'`](.+?)["'`],\s*(?:async\s*)?\(\s*(\w+)\s*,\s*(\w+)[^)]*\)\s*=>\s*\{?$/.exec(s))) {
+    return `${m[2].toUpperCase()} で「${m[3]}」にアクセスが来たら、${m[4]}（届いたもの）と ${m[5]}（返事）を受け取って、次の行からを動かします`;
+  }
+  if ((m = /^(?:(?:const|let|var)\s+(\w+)\s*=\s*)?([\w.[\]]+)\.(map|filter|find|some|every|reduce|forEach)\(\s*(?:async\s*)?(?:\(\s*([\w\s,]*)\)|(\w+))\s*=>\s*\{$/.exec(s))) {
+    const p = (m[4] ?? m[5] ?? "").trim();
+    const verb: Record<string, string> = { map: "それぞれ変えた結果を作る", filter: "条件に合うものだけを選ぶ", find: "条件に合う最初の 1 つを探す", some: "条件に合うものがあるか調べる", every: "全部が条件に合うか調べる", reduce: "1 つにまとめる", forEach: "1 つずつ処理する" };
+    const body = `${m[2]} の中身を 1 つずつ ${p} に入れて${verb[m[3]]}（中身は次の行から）`;
+    return m[1] ? `${m[1]} に、${body}結果を入れます` : body.replace(/（中身は次の行から）$/, "ために、次の行からを動かします");
+  }
+  // throw new Error("…") ／ throw x
+  if ((m = /^throw\s+new\s+(\w*Error)\((.*)\)$/.exec(s))) {
+    const msg = stringLiteral(m[2].trim());
+    return `エラー（${m[1]}）${msg !== null ? `「${cut(msg, 24)}」` : m[2] ? ` ${cut(m[2], 20)}` : ""}を起こして止めます（catch があればそこへ）`;
+  }
+  if ((m = /^throw\s+(.+)$/.exec(s))) return `${cut(m[1], 24)} をエラーとして投げて止めます（catch があればそこへ）`;
   if ((m = /^(?:export\s+)?(?:default\s+)?class\s+(\w+)(?:\s+extends\s+(\w+))?/.exec(s))) return m[2] ? `${m[2]} をもとにしたクラス ${m[1]} を定義します` : `クラス ${m[1]} を定義します`;
   if ((m = /^for\s*\(\s*(?:let|var)?\s*(\w+)\s*=\s*(\S+?)\s*;\s*\1\s*(<=?)\s*(.+?)\s*;\s*\1(\+\+|\s*\+=\s*1)\s*\)/.exec(s))) {
     const end = m[3] === "<=" ? m[4] : /^\d+$/.test(m[4]) ? String(Number(m[4]) - 1) : `${m[4]}−1`;
@@ -381,8 +436,22 @@ function js(line: string): string | null {
   if ((m = /^for\s*\(\s*(?:const|let|var)\s+(.+?)\s+in\s+(.+?)\s*\)/.exec(s))) return `${cut(m[2])} の項目名を 1 つずつ ${m[1]} に入れて繰り返します`;
   if (/^while\s*\(\s*true\s*\)/.test(s)) return "ずっと繰り返します（break で抜けます）";
   if ((m = /^while\s*\((.+)\)\s*\{?$/.exec(s))) return `${cond(m[1], "js")}のあいだ繰り返します`;
-  if ((m = /^\}?\s*else\s+if\s*\((.+)\)\s*\{?$/.exec(s))) return `そうでなく、もし ${cond(m[1], "js")}なら`;
-  if ((m = /^if\s*\((.+)\)\s*\{?$/.exec(s))) return `もし ${cond(m[1], "js")}なら`;
+  // if (…) のかっこの中と、同じ行のうしろ（if (x) return; のような 1 行の if）
+  const ifp = /^(\}?\s*else\s+)?if\s*\(/.exec(s);
+  if (ifp) {
+    const open = ifp[0].length - 1;
+    const close = matchParen(s, open);
+    if (close > 0) {
+      const c = s.slice(open + 1, close);
+      const rest = s.slice(close + 1).trim().replace(/^\{$/, "");
+      // !x は「x でない」
+      const not = /^!\s*([\w$.]+(?:\(\))?)$/.exec(c.trim());
+      const head = `${ifp[1] ? "そうでなく、" : ""}もし ${not ? `${not[1]} でない` : cond(c, "js")}なら`;
+      if (!rest) return head;
+      const then = js(rest.replace(/^\{\s*|\s*\}$/g, ""));
+      return then ? `${head}、${then}` : head;
+    }
+  }
   if (/^\}?\s*else\s*\{?$/.test(s)) return "そうでなければ";
   if (/^try\s*\{?$/.test(s)) return "エラーが起きるかもしれない処理を試します";
   if (/^\}?\s*catch\s*(\(.*\))?\s*\{?$/.test(s)) return "エラーが起きたら";

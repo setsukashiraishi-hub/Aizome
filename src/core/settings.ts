@@ -72,6 +72,10 @@ export interface Settings {
   "run.findPython": boolean;
   "run.csharp": "auto" | "dotnet" | "csc";
   "run.cCompiler": "auto" | "gcc" | "msvc";
+  /** JavaScript を動かす場所：自動（document などを使えばブラウザ、require などを使えば Node.js）／いつも Node.js／いつもブラウザ */
+  "run.jsTarget": "auto" | "node" | "browser";
+  /** JavaScript の関数・メソッドの説明（マウスを乗せたとき・( の中を書いているとき） */
+  "editor.apiHelp": boolean;
   /** 使う python.exe の場所（空なら自動で探す） */
   "run.pythonPath": string;
   /** 実行の最後に「終了しました（終了コード）」を出す */
@@ -223,6 +227,8 @@ export const defaults: Settings = {
   "run.findPython": true,
   "run.csharp": "auto",
   "run.cCompiler": "auto",
+  "run.jsTarget": "auto",
+  "editor.apiHelp": true,
   "run.pythonPath": "",
   "run.showFinished": true,
   "run.showTime": true,

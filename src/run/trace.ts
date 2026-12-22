@@ -303,6 +303,8 @@ export interface TraceResult {
     /** その行の中の場所（0 から） */
     col?: number | null;
     endCol?: number | null;
+    /** js なら JavaScript のエラー */
+    lang?: string;
   } | null;
   truncated: boolean;
 }

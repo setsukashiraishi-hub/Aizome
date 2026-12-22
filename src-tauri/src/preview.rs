@@ -17,10 +17,12 @@ struct Page {
     dir: PathBuf,
     /// 読んでよい範囲（開いているフォルダ。なければファイルのフォルダ）
     base: PathBuf,
+    /// 保存していない中身・実行用に書きかえた中身（フォルダからの道すじ → 中身）。ディスクのファイルより先に使う
+    files: HashMap<String, String>,
 }
 
 #[tauri::command]
-pub fn preview_set(state: tauri::State<'_, PreviewState>, id: String, html: String, dir: String, root: Option<String>) {
+pub fn preview_set(state: tauri::State<'_, PreviewState>, id: String, html: String, dir: String, root: Option<String>, files: Option<HashMap<String, String>>) {
     let dir = PathBuf::from(dir);
     let base = root
         .map(PathBuf::from)
@@ -28,8 +30,13 @@ pub fn preview_set(state: tauri::State<'_, PreviewState>, id: String, html: Stri
         .unwrap_or_else(|| dir.clone());
     let dir = dir.canonicalize().unwrap_or(dir);
     let base = base.canonicalize().unwrap_or(base);
+    let files = files
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, v)| (k.replace('\\', "/").trim_start_matches("./").to_string(), v))
+        .collect();
     if let Ok(mut map) = state.0.lock() {
-        map.insert(id, Page { html, dir, base });
+        map.insert(id, Page { html, dir, base, files });
     }
 }
 
@@ -82,7 +89,7 @@ fn mime(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("html") | Some("htm") => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
-        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("js") | Some("mjs") | Some("cjs") => "text/javascript; charset=utf-8",
         Some("json") => "application/json; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
@@ -132,6 +139,10 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>>) -
     };
     if rest.is_empty() || rest == "index.html" || rest == "__aizome_preview__.html" {
         return reply(StatusCode::OK, "text/html; charset=utf-8", page.html.clone().into_bytes());
+    }
+    // 保存していない中身（編集中のスクリプトなど）
+    if let Some(body) = page.files.get(rest.replace('\\', "/").as_str()) {
+        return reply(StatusCode::OK, mime(Path::new(&rest)), body.clone().into_bytes());
     }
     // そのファイルのフォルダから読む（開いているフォルダの外は読まない）
     let file = page.dir.join(rest.replace('\\', "/"));

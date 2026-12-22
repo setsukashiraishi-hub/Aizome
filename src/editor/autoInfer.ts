@@ -13,14 +13,18 @@ import { dirname, join } from "../core/paths";
 import { forEachView, sideMode, sideModeChanged, trackView } from "./sideMode";
 import { bus } from "../core/events";
 import { traceAt, traceTimeAt } from "./valueLens";
-import { cachedSandbox, runSandbox } from "../run/sandbox";
+import { cachedSandbox, runSandbox, type SandboxResult } from "../run/sandbox";
+import { cachedJsSandbox, runJsSandbox } from "../js/sandbox";
 import { lastRunFor } from "./realValues";
 import { autoHoverValue, skipHoverWord } from "./hoverValue";
 import { knownValues } from "./knownValues";
 import { inferBusy, setInferBusy } from "./inferState";
-import { checkLangOfState, predictedProblems, syntaxProblems } from "./liveCheck";
+import { acornFile, checkLangOfState, predictedProblems, syntaxProblems } from "./liveCheck";
 import { t } from "../core/i18n";
 import { explainRuntime } from "../run/pyErrors";
+import { BROWSER_GLOBALS, ES_GLOBALS, NODE_GLOBALS } from "../js/globals";
+
+const JS_BUILTINS = new Set([...ES_GLOBALS, ...BROWSER_GLOBALS, ...NODE_GLOBALS]);
 
 /** AI の予想が新しくなった合図（行の説明もこれで描き直す） */
 import { inferUpdated } from "./checkEvents";
@@ -52,7 +56,7 @@ function stop() {
   cancelRunning = null;
 }
 
-// ───────── Python を裏で動かして本当の値を取る（書きかえが止まって 1 秒たったら）
+// ───────── Python・JavaScript を裏で動かして本当の値を取る（書きかえが止まって 1 秒たったら）
 let sandboxTimer: number | undefined;
 let sandboxBusy = false;
 
@@ -60,15 +64,31 @@ function isPython(state: EditorState): boolean {
   return checkLangOfState(state) === "python";
 }
 
+/** 裏で動かせる言語（Python・JavaScript の .js/.mjs/.cjs） */
+function realLang(state: EditorState): "python" | "js" | null {
+  const lang = checkLangOfState(state);
+  if (lang === "python") return "python";
+  if (lang === "js" && acornFile(state)) return "js";
+  return null;
+}
+
+/** 裏で動かした結果（設定でオフ・動かせない言語なら null） */
+function cachedReal(state: EditorState, text: string): SandboxResult | null {
+  if (!settings.get("editor.realValues")) return null;
+  const lang = realLang(state);
+  return lang === "python" ? cachedSandbox(text) : lang === "js" ? cachedJsSandbox(text) : null;
+}
+
 function scheduleSandbox(view: EditorView, delay = 1000) {
   window.clearTimeout(sandboxTimer);
-  if (sideMode() !== "auto" || !settings.get("editor.realValues") || !isPython(view.state)) return;
+  const lang = realLang(view.state);
+  if (sideMode() !== "auto" || !settings.get("editor.realValues") || !lang) return;
   sandboxTimer = window.setTimeout(async () => {
     const text = view.state.doc.toString();
-    if (!text.trim() || cachedSandbox(text)) return;
+    if (!text.trim() || cachedReal(view.state, text)) return;
     sandboxBusy = true;
     try {
-      await runSandbox(text);
+      await (lang === "js" ? runJsSandbox(text) : runSandbox(text));
     } finally {
       sandboxBusy = false;
     }
@@ -102,7 +122,7 @@ async function analyze(view: EditorView) {
   if (sandboxBusy) return schedule(view, 800);
   const known = knownValues(view.state.doc.toString().split("\n"), {
     lastRun: lastRunFor(view.state.facet(docId)),
-    sandbox: isPython(view.state) && settings.get("editor.realValues") ? cachedSandbox(text) : null,
+    sandbox: cachedReal(view.state, text),
     simulate: settings.get("editor.liveCheck") !== false && isPython(view.state),
   });
   // 値が入る行がすべてわかっていて、実際に最後まで動いたなら、AI に聞くことはない
@@ -245,9 +265,9 @@ function fileRisk(state: EditorState, lineNo: number, reason: string): { text: s
 
 /** Python を裏で動かしたら本当にエラーになった行（0 で割った・リストの範囲の外 など） */
 function realError(state: EditorState): { line: number; text: string }[] {
-  if (!settings.get("editor.realValues") || !isPython(state)) return [];
+  if (!settings.get("editor.realValues") || !realLang(state)) return [];
   const text = state.doc.toString();
-  const sb = cachedSandbox(text);
+  const sb = cachedReal(state, text);
   const err = sb?.trace?.error;
   if (!err?.line || sb?.stop?.kind !== "error" || err.line > state.doc.lines) return [];
   const ex = explainRuntime(err, text);
@@ -297,15 +317,29 @@ function buildRisks(state: EditorState): DecorationSet {
 // ───────── 変数の上にマウスを置いたときの小窓
 const IDENT = /[A-Za-z_][\w]*/;
 
+/** JavaScript のキーワード（値の小窓は出さない） */
+const JS_WORDS = new Set("const let var function return if else for while do switch case break continue new this class extends super import export from default try catch finally throw typeof instanceof in of async await yield null undefined true false void delete static get set debugger with NaN Infinity".split(" "));
+
 function wordAt(state: EditorState, pos: number): { from: number; to: number; text: string } | null {
   const line = state.doc.lineAt(pos);
   const col = pos - line.from;
   const text = line.text;
   let s = col;
   let e = col;
-  while (s > 0 && /\w/.test(text[s - 1])) s--;
-  while (e < text.length && /\w/.test(text[e])) e++;
+  const js = checkLangOfState(state) === "js";
+  const ch = js ? /[\w$]/ : /\w/;
+  while (s > 0 && ch.test(text[s - 1])) s--;
+  while (e < text.length && ch.test(text[e])) e++;
   const word = text.slice(s, e);
+  if (js) {
+    if (!word || /^\d/.test(word) || JS_WORDS.has(word)) return null;
+    // this.score は「this.score」の値。ほかの obj.prop のプロパティは出さない
+    if (text.slice(Math.max(0, s - 5), s) === "this.") return { from: line.from + s - 5, to: line.from + e, text: `this.${word}` };
+    if (s > 0 && text[s - 1] === "." && text[s - 2] !== ".") return null;
+    // 自分で作っていない組み込みの名前（console・Math・document など）
+    if (JS_BUILTINS.has(word) && !new RegExp(`\\b(?:let|const|var|function|class)\\s+${word.replace(/\$/g, "\\$")}\\b`).test(state.doc.toString())) return null;
+    return { from: line.from + s, to: line.from + e, text: word };
+  }
   if (!word || !IDENT.test(word) || /^\d/.test(word)) return null;
   // キーワードや組み込み関数は対象外
   if (/^(def|class|for|in|if|elif|else|while|return|import|from|as|with|try|except|finally|and|or|not|is|None|True|False|print|input|range|len|int|str|float|list|dict|set|tuple|open|self|lambda|pass|break|continue|global|yield)$/.test(word)) return null;
@@ -387,7 +421,7 @@ const hoverSource: Parameters<typeof hoverTooltip>[0] = (view, pos) => {
         name: word.text,
         lineNo,
         lastRun: lastRunFor(view.state.facet(docId)),
-        sandbox: isPython(view.state) && settings.get("editor.realValues") ? cachedSandbox(text) : null,
+        sandbox: cachedReal(view.state, text),
         sandboxBusy,
         inferred: resultFor(view.state),
         aiBusy: inferBusy,

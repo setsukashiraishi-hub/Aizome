@@ -18,6 +18,40 @@ import { t } from "../core/i18n";
 import { docFilename } from "./ghost";
 import { importSuggestions } from "./codeCheck";
 import { checkLangOfState, insertWithImport } from "./liveCheck";
+import { syntaxTree } from "@codemirror/language";
+import { memberCompletions, TYPE_LABEL, type MemberItem } from "../js/complete";
+import { jsDetail, jsSnippetOptions } from "./jsSnippets";
+
+/** よく使うメンバー（候補の上のほうに） */
+const COMMON_MEMBERS = new Set(
+  "log error warn length push pop map filter forEach reduce find includes join split slice indexOf sort trim toUpperCase toLowerCase replace replaceAll toFixed floor ceil round random max min abs sqrt pow getElementById querySelector querySelectorAll addEventListener textContent innerHTML value style classList appendChild append createElement keys values entries stringify parse then json text setItem getItem readFileSync writeFileSync question on createInterface".split(" "),
+);
+
+/** JavaScript の「.」のあとの候補（日本語の説明つき） */
+function memberOption(it: MemberItem, owner: string): Completion {
+  const ret = it.ret && it.ret !== "Void" && it.ret !== "Any" ? TYPE_LABEL[it.ret] ?? it.ret : "";
+  return {
+    label: it.name,
+    type: it.params !== null ? "method" : "property",
+    detail: it.params !== null ? `(${it.params})${ret ? ` → ${ret}` : ""}` : ret,
+    info: () => {
+      const el = document.createElement("div");
+      el.className = "cm-js-doc";
+      const title = document.createElement("div");
+      title.className = "cm-js-doc-title";
+      title.textContent = it.params !== null ? `${it.name}(${it.params})${ret ? ` → ${ret}` : ""}` : `${it.name}${ret ? `：${ret}` : ""}`;
+      const body = document.createElement("div");
+      body.className = "cm-js-doc-body";
+      body.textContent = it.doc;
+      const foot = document.createElement("div");
+      foot.className = "cm-js-doc-owner";
+      foot.textContent = t("jshelp.owner", { owner });
+      el.append(title, body, foot);
+      return el;
+    },
+    boost: it.own ? 12 : COMMON_MEMBERS.has(it.name) ? 6 : 0,
+  };
+}
 
 const PY_MODULES = [
   "os", "sys", "re", "math", "random", "time", "datetime", "json", "csv", "pathlib", "itertools", "functools", "collections",
@@ -95,6 +129,21 @@ async function smartSource(ctx: CompletionContext): Promise<CompletionResult | n
     }
   }
 
+  // JavaScript：「受け手.」のあとは、その型のメソッド・プロパティ（arr. → push・map… document. → getElementById…）
+  if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
+    const mm = /(\??\.)([\w$]*)$/.exec(before);
+    const head = mm ? before.slice(0, before.length - mm[0].length) : "";
+    if (mm && /[\w$)\]"'`]$/.test(head) && !/(^|[^\w$.])\d+$/.test(head)) {
+      const node = syntaxTree(ctx.state).resolveInner(ctx.pos, -1);
+      if (!/String|Comment|RegExp|Template/.test(node.name)) {
+        const dot = ctx.pos - mm[2].length - 1;
+        const res = memberCompletions(ctx.state.doc.toString(), dot, ctx.pos);
+        if (res?.items.length) return { from: ctx.pos - mm[2].length, options: res.items.map((it) => memberOption(it, res.label)), validFor: /^[\w$]*$/ };
+      }
+      if (!ctx.explicit) return null;
+    }
+  }
+
   const word = ctx.matchBefore(/[A-Za-z_$][\w$]*/);
   // 1 文字だけでは出さない（Ctrl+Space で呼んだときは別）
   if (!ctx.explicit && (!word || word.to - word.from < 2)) return null;
@@ -110,9 +159,13 @@ async function smartSource(ctx: CompletionContext): Promise<CompletionResult | n
   const seen = new Set<string>();
   const labels = new Set<string>();
   const options: Completion[] = [];
+  const jsFile = ext === ".js" || ext === ".mjs" || ext === ".cjs" || ext === ".ts" || ext === ".jsx" || ext === ".tsx";
+  // JavaScript のひな形（日本語の説明つき）は、文の頭だけ
+  if (jsFile && statementStart) for (const o of jsSnippetOptions()) if (o.label.startsWith(typed) && o.label !== typed) options.push(o);
   for (const r of await languageResults(ctx)) {
     if (r.from !== from) continue;
-    for (const o of r.options) {
+    for (const raw of r.options) {
+      const o = jsFile && raw.detail ? { ...raw, detail: jsDetail(raw.detail) } : raw;
       if (o.label === typed || seen.has(o.label + "\u0000" + (o.detail ?? ""))) continue;
       seen.add(o.label + "\u0000" + (o.detail ?? ""));
       labels.add(o.label);

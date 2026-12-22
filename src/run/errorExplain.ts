@@ -2,6 +2,7 @@
 // ターミナルの出力から「どのファイルの何行目か」と「何のエラーか」を読み取り、行の右に出す説明と直し方を作る。
 import { settings } from "../core/settings";
 import { argvExplain, explainRuntime } from "./pyErrors";
+import { explainJsError } from "../js/errors";
 
 export interface Explained {
   text: string;
@@ -281,8 +282,16 @@ const RULES: Rule[] = [
 ];
 
 /** 1 つのエラーメッセージを日本語に（わからなければ元のまま） */
-export function translateError(message: string, lang: string | null, source?: string): Explained {
+export function translateError(message: string, lang: string | null, source?: string, line: number | null = null): Explained {
   const msg = message.trim();
+  // JavaScript（Node.js）の実行時のエラーは、直し方つきの表で（英語の表示でも説明する）
+  if (lang === "js") {
+    const js = /^(?:Uncaught\s+)?([A-Z]\w*Error|Error)(?::\s*(.*))?$/.exec(msg);
+    if (js) {
+      const ex = explainJsError({ line, message: msg.replace(/^Uncaught\s+/, ""), type: js[1], lang: "js" }, source);
+      if (ex) return ex;
+    }
+  }
   if (settings.get("ui.language") === "en") return { text: msg };
   // Python は別の表で（直し方つき）
   const py = /^(\w+(?:Error|Exception|Warning|Interrupt|Exit|Iteration))(?::\s*(.*))?$/.exec(msg);
@@ -381,7 +390,7 @@ export function parseRunErrors(output: string, names: string[], lang: string | n
     // 引数を渡さずに実行したために出たエラーは、まちがいではないので「注意」に
     const soft = argvExplain(source?.split("\n")[line - 1], msg);
     if (soft) severity = "warning";
-    const ex = soft ?? translateError(msg, lang, source);
+    const ex = soft ?? translateError(msg, lang, source, line);
     const dup = out.findIndex((e) => e.line === line);
     if (dup >= 0) {
       if (out[dup].severity === "warning" && severity === "error") out.splice(dup, 1);

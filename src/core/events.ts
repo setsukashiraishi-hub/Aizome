@@ -32,6 +32,8 @@ export interface AppEvents extends Record<string, unknown> {
   "cursor:changed": { line: number; col: number };
   /** pip でライブラリを入れる（エラーの直し方から） */
   "pip:install": { pkg: string };
+  /** npm でパッケージを入れる（エラーの直し方から） */
+  "npm:install": { pkg: string };
 }
 
 export const bus = new Emitter<AppEvents>();

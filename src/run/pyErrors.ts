@@ -1,6 +1,7 @@
 // 実行して出た Python のエラーを、日本語の説明と「いちばんありそうな直し方」にする
 import { t } from "../core/i18n";
 import { closest, PY_BUILTINS } from "../editor/codeCheck";
+import { explainJsRuntime } from "../js/errors";
 
 export interface RuntimeError {
   line: number | null;
@@ -10,6 +11,8 @@ export interface RuntimeError {
   name?: string | null;
   col?: number | null;
   endCol?: number | null;
+  /** どの言語のエラーか（js なら JavaScript の説明にする。なければ Python） */
+  lang?: string;
 }
 
 export interface RuntimeExplain {
@@ -55,6 +58,7 @@ function guessName(name: string, source?: string): string | null {
 }
 
 export function explainRuntime(err: RuntimeError, source?: string): RuntimeExplain {
+  if (err.lang === "js") return explainJsRuntime(err, source);
   const type = err.type ?? /^(\w+):/.exec(err.message)?.[1] ?? "";
   if (source && err.line) {
     const soft = argvExplain(source.split("\n")[err.line - 1], `${type} ${err.message}`);

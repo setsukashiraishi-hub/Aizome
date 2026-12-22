@@ -21,6 +21,7 @@ import {
 } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { snippet } from "@codemirror/autocomplete";
+import { jsHelp } from "./jsHelp";
 import { ensureSyntaxTree, foldAll, unfoldAll } from "@codemirror/language";
 import { highlightTree, tagHighlighter, tags } from "@lezer/highlight";
 import { languages } from "@codemirror/language-data";
@@ -353,6 +354,7 @@ class CodeMirrorHost implements EditorHost {
       langTag(),
       valueLens(),
       autoInfer(),
+      jsHelp(),
       liveCheck(),
       scopeGuides(),
       renameSuggest(),

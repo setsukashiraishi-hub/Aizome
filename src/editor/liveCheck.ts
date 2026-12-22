@@ -12,7 +12,9 @@ import { sideMode, sideModeChanged } from "./sideMode";
 import { explainRuntime } from "../run/pyErrors";
 import { contextMenu, type MenuItem as CtxItem } from "../ui/fileTree";
 import { cachedPyCheck, pyCheck, translatePy, ZENKAKU_FIX, type PyIssue } from "../run/pycheck";
-import { docFilename } from "./ghost";
+import { docFilename, docId } from "./ghost";
+import { jsProblems } from "../js/check";
+import { jsExtraGlobals, onJsGlobalsChanged } from "../js/projectGlobals";
 import { filenameForLanguage } from "../core/languages";
 import { parseDirective } from "../core/langDirective";
 import { extname } from "../core/paths";
@@ -34,6 +36,7 @@ export function checkLangOfState(state: EditorState): CheckLang | null {
 /** 実行するとエラーになりそうなこと（自動判定の行の右に出す用）：まだない名前・モジュールにない名前・0 で割る など */
 export function predictedProblems(state: EditorState): { line: number; text: string }[] {
   if (!settings.get("editor.liveCheck")) return [];
+  const lang = checkLangOfState(state);
   const out: { line: number; text: string }[] = [];
   for (const p of problemsOf(state, null)) {
     if (p.kind !== "undefined" && p.kind !== "runtime") continue;
@@ -41,7 +44,7 @@ export function predictedProblems(state: EditorState): { line: number; text: str
     const line = state.doc.lineAt(Math.min(p.from, state.doc.length)).number;
     if (out.some((x) => x.line === line)) continue;
     const msg = t(p.msg, p.args ?? {});
-    out.push({ line, text: p.kind === "undefined" ? t("predict.name", { msg }) : t("predict.runtime", { msg }) });
+    out.push({ line, text: p.kind === "undefined" ? t(lang === "js" ? "predict.nameJs" : "predict.name", { msg }) : t("predict.runtime", { msg }) });
   }
   return out;
 }
@@ -54,6 +57,7 @@ export function syntaxProblems(state: EditorState): { line: number; text: string
   const py = lang === "python" && settings.get("editor.pythonCheck") ? cachedPyCheck(text) : null;
   const list = checkCode(text, lang, { syntax: true, names: false, indent: !py }).filter((p) => p.kind === "syntax" && p.severity === "error");
   if (py) list.push(...pyProblems(state, py).filter((p) => p.kind === "syntax" && p.severity === "error"));
+  if (lang === "js" && acornFile(state)) list.push(...(mergeJs(state, list, jsProblems(text)) ?? []).filter((p) => p.kind === "syntax" && p.severity === "error"));
   list.sort((a, b) => a.from - b.from);
   const out: { line: number; text: string }[] = [];
   for (const p of list) {
@@ -165,7 +169,12 @@ function showProblemMenu(view: EditorView, lineNo: number, x: number, y: number)
     const text = p.msg === "rt.dynamic" ? p.args?.text ?? "" : t(p.msg, p.args ?? {});
     for (const l of text.split("\n")) items.push({ label: l, note: true });
     for (const f of p.fixes) items.push({ label: t(f.label, f.args ?? {}), hint: t("rt.wheel"), run: () => view.dispatch({ changes: f.changes, userEvent: "input.quickfix" }) });
-    if (p.args?.install) items.push({ label: t("rt.pipLabel", { pip: p.args.install }), run: () => bus.emit("pip:install", { pkg: p.args!.install }) });
+    if (p.args?.install) {
+      // npm:名前 は npm のパッケージ、それ以外は pip
+      const npm = /^npm:(.+)$/.exec(p.args.install)?.[1];
+      if (npm) items.push({ label: t("rt.npmLabel", { pkg: npm }), run: () => bus.emit("npm:install", { pkg: npm }) });
+      else items.push({ label: t("rt.pipLabel", { pip: p.args.install }), run: () => bus.emit("pip:install", { pkg: p.args!.install }) });
+    }
     items.push({ label: "", sep: true });
   }
   items.pop();
@@ -292,9 +301,38 @@ function problemsOf(state: EditorState, cursor: number | null, py: PyIssue[] | n
       out.push(q);
     }
     out.push(...treeErrors(state, out, true));
+  } else if (live && lang === "js" && acornFile(state)) {
+    // JavaScript は本物の文法（acorn）で調べる。読めないとき（JSX など）は、いままでどおり
+    const js = mergeJs(state, out, jsProblems(text, { cursor, extraGlobals: jsExtraGlobals(state.facet(docId)) }));
+    if (js === null) out.push(...treeErrors(state, out));
+    else {
+      out.push(...js);
+      out.push(...treeErrors(state, out, true));
+    }
   } else if (live) out.push(...treeErrors(state, out));
   if (live) out.push(...runtimeProblems(state), ...runErrorProblems(state));
   return out;
+}
+
+// ───────── JavaScript（acorn）の結果
+
+/** acorn で読めるファイルか（.js・.mjs・.cjs。JSX・TypeScript は読めない） */
+export function acornFile(state: EditorState): boolean {
+  const name = filenameForLanguage(state.facet(docFilename)).toLowerCase();
+  return /\.(m|c)?js$/.test(name);
+}
+
+/**
+ * acorn の結果を、ほかのチェックの結果と合わせる。
+ * かっこ・文字列の閉じ忘れを自分で見つけていたら、その行から後ろの文法のまちがいはそちら（直し方つき）を使う。
+ * JSX（<div>）らしいところで止まったときは null（いままでのチェックに任せる）
+ */
+function mergeJs(state: EditorState, own: Problem[], js: Problem[]): Problem[] | null {
+  const syntax = js.find((p) => p.kind === "syntax");
+  if (syntax && /^<[\w>]/.test(state.doc.sliceString(syntax.from, Math.min(state.doc.length, syntax.from + 2)))) return null;
+  const ownLines = own.filter((p) => p.kind === "syntax" && p.severity === "error").map((p) => state.doc.lineAt(Math.min(p.from, state.doc.length)).number);
+  const firstOwn = ownLines.length ? Math.min(...ownLines) : Infinity;
+  return js.filter((p) => p.kind !== "syntax" || state.doc.lineAt(Math.min(p.from, state.doc.length)).number < firstOwn);
 }
 
 // ───────── 本物の Python の結果を、波線と直し方にする
@@ -664,6 +702,12 @@ export function insertWithImport(view: EditorView, name: string, line: string, f
 
 bus.on("settings:changed", ({ key }) => {
   if (key !== "editor.liveCheck" && key !== "editor.importHelp") return;
+  views = new Set([...views].filter((v) => v.dom.isConnected));
+  for (const v of views) forceLinting(v);
+});
+
+// ほかのファイルで作っている名前がわかったら、JavaScript のチェックをやり直す
+onJsGlobalsChanged(() => {
   views = new Set([...views].filter((v) => v.dom.isConnected));
   for (const v of views) forceLinting(v);
 });

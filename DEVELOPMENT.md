@@ -50,6 +50,7 @@ Windows でビルドするときは、先に PowerShell で `./scripts/fetch-con
 | `src/editor/hoverValue.ts` | 出す値を決める順番（前の実行 → 実際に計算 → simulate → AI → 見当）。CodeMirror に頼らないので node から試せる |
 | `src/editor/realValues.ts` | F6 の記録をタブごとに覚える・書きかえていない行の対応・記録から「その行の時点の値」を探す |
 | `src/run/sandbox.ts` | Python を裏で安全に動かす（`TRACER_PY` を使う）。危ない import・open などは動かさず、input() で止める |
+| `src/js/sandbox.ts` | JavaScript を裏（Web Worker）で動かす。通信・画面は使わせず、prompt・readline で止める |
 | `src/editor/knownValues.ts` | AI に聞く前にわかっている値を集める（AI へのヒントと、食いちがう答えの直しに使う） |
 
 裏で動かす部分は「自分のコードで、うっかりファイルを消したり書いたりしない」ためのものです。わざと抜けようとするコードを完全に止めるものではありません。
@@ -112,6 +113,30 @@ Windows のターミナルでは Enter の改行が「\r\n」で届くため、G
 - `\\サーバー\共有` のような場所では、`cd /d` の代わりに `pushd` で移ります
 - 使ったコマンドは localStorage の `aizome.customRun.v1` に、ファイルごと・拡張子ごと（`{file}`・`{stem}` のひな形）・最近の 12 個を覚えます
 - Windows の実機で確かめていないこと：Visual Studio（cl）・csc・vbc・バッチファイルのコードページの切りかえ・go run の直し。Linux では Python・Node・Ruby・PHP・Perl・Go（run・build）・Rust・Java（javac・java X.java）・tsc・bun・gcc を、このしくみで実際に動かして確かめています
+
+## JavaScript（src/js）
+
+JavaScript（.js・.mjs・.cjs）は、正規表現ではなく本物の文法（acorn）で読んで調べます。TypeScript・JSX は今までどおり（acorn では読めないため）。
+
+| ファイル | 役目 |
+|---|---|
+| `analyze.ts` | `parseJs`（スクリプトとして読めなければモジュールとしても読む）・`analyzeScopes`（名前を作った場所と使った場所。var の巻き上げ・ブロック・TDZ も） |
+| `check.ts` | 書きながらのチェック（`jsProblems`）。文法のまちがいの日本語化と直し方、まだない名前・つづり・const の書きかえ・await の付け忘れ・よくあるまちがいの形。`liveCheck.ts` から呼ぶ |
+| `globals.ts`・`projectGlobals.ts` | 書かずに使える名前（ブラウザ・Node.js・p5.js など）と、同じフォルダの HTML・ほかの .js で作った名前 |
+| `apiData.ts`・`types.ts` | メソッド・プロパティの表（日本語の説明・戻り値の型）と、式の型の見当（`typeOf`） |
+| `complete.ts` | 「.」のあとの候補（`memberCompletions`）と、名前の説明（`apiDocAt`）。打ちかけは仮の名前で読み、読めなければその行をのぞいて読む |
+| `instrument.ts`・`runtime.ts` | 「値を見る」の記録を足したコードを作る。行は変えない（足すものは同じ行に、記録する関数は最後に）。target は node（ファイルに記録）・worker（裏で動かす）・page（右のプレビュー） |
+| `traceLog.ts` | 記録（1 行に 1 つの JSON）を行ごとの `TraceResult` にまとめる。p つきの記録が「その行の 1 回」の始まり |
+| `sandbox.ts` | 自動判定の本当の値：Web Worker で動かす。通信・画面は止め、prompt・readline・process.argv[2] で止める（`SandboxStop` の what） |
+| `browserRun.ts` | どこで動かすか（`chooseJsTarget`）・ページに入れる `__aizome_capture.js`（console・エラーを親に送る、コンソールの式を動かす）・実行用のページ |
+| `errors.ts` | 実行時のエラーの日本語の説明と直し方（`explainJsRuntime`）。`pyErrors.ts` の `explainRuntime` も、`lang: "js"` ならこちらを使う |
+
+- ブラウザで動かすときは、`preview_set` の `files`（保存前の中身・記録を足したスクリプト・`__aizome_capture.js`）を、ディスクのファイルより先に配ります（`src-tauri/src/preview.rs`）。HTML に足すのは 1 行の `<script src="__aizome_capture.js">` だけなので、エラーの行番号はずれません
+- プレビューの iframe は `allow-same-origin` つき（localStorage を使えるように）。アプリとは別のオリジン（aizpv）なので、アプリの中身には触れられません
+- Node.js の「値を見る」は、記録を足したコピーを元のファイルの隣に `名前.aizome-run.js` で置いて動かし、終わったら消します（require・import の道すじと node_modules を同じにするため）。エラーの表示では、ファイル名と列を元のものに直します
+- 整える（Shift+Alt+F）は `src/editor/prettier.ts`（Prettier を使うときにだけ読みこむ）。JSON は今までの整え方
+- 関数の説明・引数の説明は `src/editor/jsHelp.ts`、ひな形は `src/editor/jsSnippets.ts`
+- node で試す：`npx esbuild テスト.ts --bundle --platform=node --format=esm --outfile=x.mjs && node x.mjs`（`instrument.ts`・`check.ts`・`complete.ts` などは画面なしで試せます）
 
 ## ブロックでつくる（src/blocks）
 

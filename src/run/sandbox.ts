@@ -203,7 +203,8 @@ shutil.rmtree(tmp, ignore_errors=True)
 reply({"trace": result})
 `;
 
-export type SandboxStop = { kind: "input" | "argv" | "timeout" | "blocked" | "error"; line: number | null };
+/** what：止めた所の書き方（prompt()・rl.question() など。なければ Python の input()・sys.argv） */
+export type SandboxStop = { kind: "input" | "argv" | "timeout" | "blocked" | "error"; line: number | null; what?: string };
 
 export interface SandboxResult {
   /** 記録（動かさなかったときは null） */
