@@ -161,6 +161,14 @@ const RULES: [RegExp, string, Rule][] = [
     command: m[1].startsWith(".") ? undefined : { label: `${m[1]} を入れる`, run: `npm install ${m[1]}` },
   })],
   // ───── Go
+  // 新しい書き方（for range 6 など）なのに、go.mod の版が古いとき
+  [/requires go1\.(\d+)(?:\.\d+)? or later \((?:-lang was set to go1\.(\d+)[^)]*|file declares \/\/go:build go1\.(\d+)[^)]*)\)/, "Go", (m) => {
+    const old = m[2] ?? m[3];
+    return m[2]
+      ? { what: `この書き方は Go 1.${m[1]} から使えます。go.mod の go の行が 1.${old} なので、古い決まりで読まれています。`, fix: `go.mod の「go 1.${old}」を「go 1.${m[1]}」以上に書きかえてください。`, command: { label: `go.mod を Go 1.${m[1]} にする`, run: `go mod edit -go=1.${m[1]}` } }
+      : { what: `この書き方は Go 1.${m[1]} から使えます。ファイルの先頭の //go:build go1.${old} で古い決まりになっています。`, fix: `//go:build の行を go1.${m[1]} 以上にするか、消してください。` };
+  }],
+  [/go\.mod requires go >= ([\d.]+\w*) \(running go ([\d.]+\w*)/, "Go", (m) => ({ what: `go.mod は Go ${m[1]} 以上がいると書いていますが、入っている Go は ${m[2]} です。`, fix: "Go を新しくしてください（https://go.dev/dl/）。GOTOOLCHAIN=local にしているなら、auto にすると自動で取ってきます。" })],
   [/undefined: (\w+)/, "Go", (m) => ({ what: `「${m[1]}」が定義されていません。`, fix: "つづりと、import・宣言を確かめてください。" })],
   [/declared and not used: (\w+)|(\w+) declared (?:and|but) not used/, "Go", (m) => ({ what: `変数 ${m[1] ?? m[2]} を作ったのに使っていません（Go ではエラーになります）。`, fix: "使わないなら消すか、_ に置き換えてください。" })],
   [/"([\w./-]+)" imported and not used/, "Go", (m) => ({ what: `${m[1]} を import したのに使っていません。`, fix: "使わない import を消してください。" })],

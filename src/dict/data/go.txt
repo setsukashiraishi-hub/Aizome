@@ -137,9 +137,9 @@ slices.Index(⟨items⟩, ⟨x⟩)
 slices.Max(⟨nums⟩)
 slices.Min(⟨nums⟩)
 
-## 大きい順・条件で並べ替え | sort.Slice 並べ替え 降順 条件
-sort.Slice(⟨people⟩, func(i, j int) bool {
-    return ⟨people⟩[i].⟨Age⟩ > ⟨people⟩[j].⟨Age⟩
+## 大きい順・条件で並べ替え | slices SortFunc cmp Compare sort.Slice 並べ替え 降順 条件
+slices.SortFunc(⟨people⟩, func(a, b ⟨Person⟩) int {
+    return cmp.Compare(b.⟨Age⟩, a.⟨Age⟩) // b と a を入れかえると大きい順
 })
 
 ## 文字列のスライスを並べ替え | sort.Strings slices.Sort 文字列
@@ -314,14 +314,12 @@ math.Sqrt(⟨x⟩)
 math.Pow(⟨x⟩, 2)
 math.Abs(⟨x⟩)
 
-## goroutine が全部終わるのを待つ | WaitGroup 待つ 並行
+## goroutine が全部終わるのを待つ | WaitGroup Go 待つ 並行 Go1.25
 var ⟨wg⟩ sync.WaitGroup
 for _, ⟨item⟩ := range ⟨items⟩ {
-    ⟨wg⟩.Add(1)
-    go func() {
-        defer ⟨wg⟩.Done()
-        ⟨⟩
-    }()
+    ⟨wg⟩.Go(func() { // Add(1)・go・Done() をまとめてやってくれる
+        fmt.Println(⟨item⟩)
+    })
 }
 ⟨wg⟩.Wait()
 
@@ -372,6 +370,210 @@ func Test⟨Add⟩(t *testing.T) {
 ;; ターミナルで打つ
 go mod init ⟨example.com/myapp⟩
 go get ⟨github.com/some/lib⟩
+
+@ 新しい書き方（Go 1.21〜1.27）
+## 回数だけくり返す（番号を使わない） | for range 回数 変数なし Go1.22
+for range ⟨3⟩ {
+    fmt.Println("⟨こんにちは⟩")
+}
+
+## ループの変数はくり返しごとに別（Go 1.22〜） | ループ変数 クロージャ goroutine Go1.22
+for _, ⟨v⟩ := range ⟨items⟩ {
+    go func() {
+        fmt.Println(⟨v⟩) // それぞれの v が出る（v := v は もう要らない）
+    }()
+}
+
+## for range で回せる関数を作る（イテレーター） | iter Seq yield イテレーター range-over-func Go1.23
+func ⟨Count⟩(⟨n⟩ int) iter.Seq[int] {
+    return func(yield func(int) bool) {
+        for i := range ⟨n⟩ {
+            if !yield(i) { // 使う側が break したら止める
+                return
+            }
+        }
+    }
+}
+
+// 使い方
+for ⟨v⟩ := range ⟨Count⟩(⟨3⟩) {
+    fmt.Println(⟨v⟩)
+}
+
+## 2 つ組を出すイテレーター（iter.Seq2） | iter Seq2 yield キー 値 イテレーター Go1.23
+func ⟨Pairs⟩(⟨names⟩ []string) iter.Seq2[int, string] {
+    return func(yield func(int, string) bool) {
+        for i, s := range ⟨names⟩ {
+            if !yield(i+1, s) {
+                return
+            }
+        }
+    }
+}
+
+// 使い方
+for ⟨no⟩, ⟨name⟩ := range ⟨Pairs⟩(⟨names⟩) {
+    fmt.Println(⟨no⟩, ⟨name⟩)
+}
+
+## イテレーターをスライス・マップにまとめる | slices Collect maps Collect イテレーター Go1.23
+⟨xs⟩ := slices.Collect(maps.Values(⟨m⟩))
+⟨m2⟩ := maps.Collect(slices.All(⟨items⟩)) // 番号 → 中身 のマップ
+
+## イテレーターから 1 つずつ取り出す（iter.Pull） | iter Pull next stop イテレーター
+⟨next⟩, ⟨stop⟩ := iter.Pull(⟨seq⟩)
+defer ⟨stop⟩()
+for {
+    ⟨v⟩, ok := ⟨next⟩()
+    if !ok {
+        break
+    }
+    fmt.Println(⟨v⟩)
+}
+
+## 番号と中身を逆順に（slices.Backward） | slices Backward All Values 逆順 range Go1.23
+for ⟨i⟩, ⟨v⟩ := range slices.Backward(⟨items⟩) {
+    fmt.Println(⟨i⟩, ⟨v⟩)
+}
+
+## 決まった数ずつ区切る（slices.Chunk） | slices Chunk 区切る まとめて 分ける Go1.23
+for ⟨part⟩ := range slices.Chunk(⟨items⟩, ⟨3⟩) {
+    fmt.Println(⟨part⟩)
+}
+
+## 文字列を 1 行ずつ（strings.Lines） | strings Lines 行 改行 Go1.24
+for ⟨line⟩ := range strings.Lines(⟨text⟩) {
+    fmt.Print(⟨line⟩) // 行の終わりの改行は残っている
+}
+
+## 区切りながら 1 つずつ（SplitSeq・FieldsSeq） | strings SplitSeq FieldsSeq 分割 Go1.24
+for ⟨part⟩ := range strings.SplitSeq(⟨s⟩, "⟨,⟩") {
+    fmt.Println(⟨part⟩)
+}
+for ⟨w⟩ := range strings.FieldsSeq(⟨line⟩) { // 空白で区切る
+    fmt.Println(⟨w⟩)
+}
+
+## いくつかの条件で並べかえ（cmp.Or） | cmp Or Compare slices SortFunc 並べ替え 複数 Go1.22
+slices.SortFunc(⟨people⟩, func(a, b ⟨Person⟩) int {
+    return cmp.Or(
+        cmp.Compare(a.⟨Age⟩, b.⟨Age⟩),       // まず年れいの小さい順
+        strings.Compare(a.⟨Name⟩, b.⟨Name⟩), // 同じなら名前の順
+    )
+})
+
+## 空なら決まった値を使う（cmp.Or） | cmp Or 初期値 デフォルト 空 Go1.22
+⟨port⟩ := cmp.Or(os.Getenv("⟨PORT⟩"), "⟨8080⟩")
+
+## 小さい方・大きい方・全部消す（min・max・clear） | min max clear 組み込み 最小 最大 Go1.21
+⟨lo⟩ := min(⟨a⟩, ⟨b⟩, ⟨c⟩)
+⟨hi⟩ := max(⟨a⟩, ⟨b⟩)
+clear(⟨m⟩) // マップは中身を全部消す（スライスは全部 0 にする）
+
+## 値を入れたポインタを作る（new(値)） | new ポインタ 初期値 Go1.26
+⟨p⟩ := new(⟨42⟩)          // *int で、中身は 42
+⟨age⟩ := new(int64(⟨300⟩)) // *int64 で、中身は 300
+
+## 型引数つきの別名（Go 1.24〜） | type 別名 alias ジェネリクス Go1.24
+type ⟨Set⟩[T comparable] = map[T]struct{}
+
+⟨s⟩ := ⟨Set⟩[string]{}
+⟨s⟩["⟨a⟩"] = struct{}{}
+
+## 型引数つきのメソッド（Go 1.27〜） | メソッド ジェネリクス 型パラメータ Go1.27
+type ⟨Box⟩[T any] struct {
+    ⟨items⟩ []T
+}
+
+func (b *⟨Box⟩[T]) ⟨Map⟩[U any](f func(T) U) []U {
+    ⟨out⟩ := make([]U, 0, len(b.⟨items⟩))
+    for _, v := range b.⟨items⟩ {
+        ⟨out⟩ = append(⟨out⟩, f(v))
+    }
+    return ⟨out⟩
+}
+
+## 自分を使う型の約束（Go 1.26〜） | ジェネリクス 制約 interface 自分 Go1.26
+type ⟨Ordered⟩[T ⟨Ordered⟩[T]] interface {
+    Less(T) bool
+}
+
+func ⟨Smallest⟩[T ⟨Ordered⟩[T]](⟨xs⟩ []T) T {
+    ⟨m⟩ := ⟨xs⟩[0]
+    for _, x := range ⟨xs⟩[1:] {
+        if x.Less(⟨m⟩) {
+            ⟨m⟩ = x
+        }
+    }
+    return ⟨m⟩
+}
+
+## UUID（重ならない ID）を作る（Go 1.27〜） | uuid New NewV7 Parse ID Go1.27
+import "uuid"
+
+⟨id⟩ := uuid.New()    // ふつうはこれ
+⟨id7⟩ := uuid.NewV7() // 作った順に並ぶ ID
+fmt.Println(⟨id⟩, ⟨id7⟩)
+
+## エラーの種類を調べる（errors.Is・errors.AsType） | errors Is As AsType 種類 調べる Go1.26
+if errors.Is(⟨err⟩, os.ErrNotExist) {
+    fmt.Println("ファイルがありません")
+}
+if ⟨pe⟩, ok := errors.AsType[*os.PathError](⟨err⟩); ok {
+    fmt.Println("場所:", ⟨pe⟩.Path)
+}
+
+## エラーを包む・まとめる（%w・errors.Join） | errors Join Errorf %w wrap まとめる
+⟨err⟩ = fmt.Errorf("⟨読みこみに失敗⟩: %w", ⟨err⟩) // 元のエラーを中に残す
+⟨all⟩ := errors.Join(⟨err1⟩, ⟨err2⟩)              // いくつものエラーを 1 つに
+
+## 形の決まったログ（slog） | slog ログ Info Error JSON Go1.21
+slog.Info("⟨始めます⟩", "⟨user⟩", ⟨name⟩, "⟨count⟩", ⟨n⟩)
+⟨logger⟩ := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+⟨logger⟩.Error("⟨失敗しました⟩", "err", ⟨err⟩)
+
+## 1 回だけ計算して覚えておく（sync.OnceValue） | sync OnceValue OnceFunc 1回 キャッシュ Go1.21
+var ⟨config⟩ = sync.OnceValue(func() string {
+    fmt.Println("読みこみます") // 1 回目だけ動く
+    return "⟨設定⟩"
+})
+
+// 何回よんでも計算は 1 回だけ
+fmt.Println(⟨config⟩(), ⟨config⟩())
+
+## 時間切れで止める（context） | context WithTimeout キャンセル タイムアウト
+⟨ctx⟩, ⟨cancel⟩ := context.WithTimeout(context.Background(), ⟨2⟩*time.Second)
+defer ⟨cancel⟩()
+select {
+case <-time.After(⟨3⟩ * time.Second):
+    fmt.Println("終わりました")
+case <-⟨ctx⟩.Done():
+    fmt.Println("時間切れ:", ⟨ctx⟩.Err())
+}
+
+## 速さを計る（b.Loop） | testing Benchmark b.Loop ベンチマーク 速さ Go1.24
+func Benchmark⟨Add⟩(b *testing.B) {
+    for b.Loop() {
+        ⟨Add⟩(1, 2)
+    }
+}
+
+## JSON で 0 の値なら書かない（omitzero） | json タグ omitzero omitempty 構造体 Go1.24
+type ⟨User⟩ struct {
+    ⟨Name⟩  string    `json:"name"`
+    ⟨Birth⟩ time.Time `json:"birth,omitzero"` // 0 の値（時刻なし）なら書かない
+}
+
+## 安全なランダムの文字列（crypto/rand.Text） | crypto rand Text 乱数 パスワード トークン Go1.24
+import "crypto/rand"
+
+⟨token⟩ := rand.Text() // 26 文字のランダムな文字列
+
+## 古い書き方を新しくする（go fix） | go fix modernize 新しく 書きかえ Go1.26 | ターミナルで打ちます。今の Go に合う書き方に、まとめて直します
+go fix ./...
+
+## go.mod の Go の版を上げる | go.mod go mod edit 版 バージョン requires go1.22 | 「requires go1.22 or later」と出たときに、ターミナルで打ちます
+go mod edit -go=⟨1.27⟩
 
 @ 読み込み（import）
 ## パッケージを読み込む | import 読み込み パッケージ

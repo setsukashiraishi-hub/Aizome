@@ -175,11 +175,36 @@ function identList(s: string, lang: TraceLang): string[] {
     .filter((x) => id.test(x) && x !== "_" && !/^(true|false|null|nil|None|undefined|this|self)$/.test(x));
 }
 
+/** Go の import しているパッケージの名前（fmt・slices・rand など。別名があれば別名） */
+function goPackages(src: string): Set<string> {
+  const out = new Set<string>();
+  const add = (spec: string) => {
+    const m = /^\s*(?:([A-Za-z_]\w*|\.)\s+)?"([^"]+)"/.exec(spec);
+    if (!m) return;
+    if (m[1] && m[1] !== ".") out.add(m[1]);
+    else if (!m[1]) {
+      // math/rand/v2 は rand
+      const parts = m[2].split("/");
+      const last = /^v\d+$/.test(parts[parts.length - 1]) && parts.length > 1 ? parts[parts.length - 2] : parts[parts.length - 1];
+      out.add(last.replace(/[^\w]/g, "_"));
+    }
+  };
+  for (const block of src.matchAll(/^import\s*\(([\s\S]*?)\)/gm)) for (const line of block[1].split(/[\n;]/)) add(line);
+  for (const single of src.matchAll(/^import\s+((?:[A-Za-z_]\w*\s+)?"[^"]+")/gm)) add(single[1]);
+  return out;
+}
+
 /** 文（1 行で終わるもの）が値を入れている名前 */
-function targetsOf(s: string, lang: TraceLang, cTypes: Map<string, string>): string[] {
+function targetsOf(s: string, lang: TraceLang, cTypes: Map<string, string>, goPkgs?: Set<string>): string[] {
   let m: RegExpExecArray | null;
   const t = s.replace(/;\s*$/, "").trim();
   if (!t) return [];
+  if (lang === "go") {
+    // slices.Sort(xs)・sort.Ints(xs)・clear(m)・delete(m, k) は、渡した変数の中身が変わる
+    if ((m = /^(?:slices\.(?:Sort|SortFunc|SortStableFunc|Reverse)|sort\.(?:Ints|Strings|Float64s|Slice|SliceStable|Sort|Stable)|clear|delete)\(\s*([A-Za-z_]\w*)\s*[,)]/.exec(t))) return m[1] === "_" ? [] : [m[1]];
+    // パッケージの関数の呼び出し（slices.Contains(…)・strings.Split(…)）は、何も変えない
+    if ((m = /^([A-Za-z_]\w*)\.\w+\(/.exec(t)) && goPkgs?.has(m[1])) return [];
+  }
   // ++x / x++
   if ((m = /^(?:\+\+|--)?\s*([A-Za-z_$][\w$.]*(?:->\w+)?)\s*(?:\+\+|--)?$/.exec(t)) && /\+\+|--/.test(t)) return [m[1]];
   switch (lang) {
@@ -257,6 +282,8 @@ function targetsOf(s: string, lang: TraceLang, cTypes: Map<string, string>): str
   if ((m = /^([A-Za-z_$][\w$]*(?:(?:\.|->)[A-Za-z_]\w*)*)\s*(?:\[[^\]]*\])*\s*(=|\+=|-=|\*=|\/=|%=|\*\*=|&=|\|=|\^=|<<=|>>=|\?\?=|\|\|=|&&=)(?!=|>|~)/.exec(t))) {
     const name = m[1];
     if (/^(if|while|elsif|unless|until|return|local|let|val|var|const)$/.test(name)) return [];
+    // _ = x（使わない値を捨てる）は記録しない
+    if (name === "_") return [];
     // C は型がわかる名前だけ（構造体などは printf で出せない）
     if (lang === "c" && !cTypes.has(name)) return [];
     if (lang === "c" && /\[\]$/.test(cTypes.get(name)!) && !/char/.test(cTypes.get(name)!)) return [];
@@ -446,6 +473,7 @@ export function instrument(src: string, lang: TraceLang, logPath: string, fileNa
   // Ruby・Lua はブロックを数えずに、関数の外でも中でも書ける（クラスの直下だけ避ける）
   let rubyClassDepth = -1;
   let rubyDepth = 0;
+  const goPkgs = lang === "go" ? goPackages(src) : undefined;
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
@@ -486,7 +514,7 @@ export function instrument(src: string, lang: TraceLang, logPath: string, fileNa
             // 1 行に文が 2 つ以上あるとき（a = 1; b = 2;）は扱わない
             const body = s.replace(/;\s*$/, "");
             if (!semis || !/;/.test(body.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""').replace(/\([^()]*\)/g, "()"))) {
-              const names = targetsOf(s, lang, cTypes);
+              const names = targetsOf(s, lang, cTypes, goPkgs);
               if (names.length) inserts.push({ line: i, at: null, names, as: i + 1 });
               if (OUTPUT_CALL.test(s) && !/^(return|throw|yield|else)\b|^}/.test(s)) inserts.push({ line: i, at: null, names: [], as: i + 1, wrap: true });
             }
@@ -519,7 +547,7 @@ export function instrument(src: string, lang: TraceLang, logPath: string, fileNa
           const inClassBody = lang === "ruby" && rubyClassDepth >= 0 && rubyClassDepth === rubyDepth - 1;
           const rhsBlock = /=\s*(if|case|begin|unless|while|function)\b/.test(s);
           if (!inClassBody && !rhsBlock) {
-            const names = targetsOf(s, lang, cTypes);
+            const names = targetsOf(s, lang, cTypes, goPkgs);
             if (names.length) inserts.push({ line: i, at: null, names, as: i + 1 });
             if (OUTPUT_CALL.test(s) && !/^return\b/.test(s) && !/\b(if|unless|while|until)\b/.test(s)) inserts.push({ line: i, at: null, names: [], as: i + 1, wrap: true });
           }

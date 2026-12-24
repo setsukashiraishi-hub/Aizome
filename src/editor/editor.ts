@@ -24,7 +24,7 @@ import { snippet } from "@codemirror/autocomplete";
 import { jsHelp } from "./jsHelp";
 import { ensureSyntaxTree, foldAll, unfoldAll } from "@codemirror/language";
 import { highlightTree, tagHighlighter, tags } from "@lezer/highlight";
-import { languages } from "@codemirror/language-data";
+import { languages } from "./languageList";
 import { editorTheme, syntaxColors } from "./theme";
 import { docFilename, docId, ghostText, triggerCompletion } from "./ghost";
 import { buildLens } from "./buildLens";

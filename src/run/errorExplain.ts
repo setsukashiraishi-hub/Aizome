@@ -184,6 +184,11 @@ const RULES: Rule[] = [
   [/error TS2345: Argument of type '(.+?)' is not assignable to parameter of type '(.+?)'/, (m) => `引数の${q(m[1])}は${q(m[2])}として渡せません`],
   [/error TS2554: Expected (\d+) arguments, but got (\d+)/, (m) => `引数は ${m[1]} 個ですが、${m[2]} 個渡しています`],
   // ── Go
+  [/requires go1\.(\d+)(?:\.\d+)? or later \((?:-lang was set to go1\.(\d+)[^)]*|file declares \/\/go:build go1\.(\d+)[^)]*)\)/, (m) =>
+    m[2]
+      ? { text: `この書き方は Go 1.${m[1]} からです（go.mod が go 1.${m[2]} になっています）`, hint: `go.mod の go の行を 1.${m[1]} 以上にしましょう（go mod edit -go=1.${m[1]}）` }
+      : { text: `この書き方は Go 1.${m[1]} からです（//go:build go1.${m[3]} になっています）`, hint: `//go:build の行を go1.${m[1]} 以上にするか消しましょう` }],
+  [/go\.mod requires go >= ([\d.]+\w*) \(running go ([\d.]+\w*)/, (m) => ({ text: `Go ${m[1]} 以上がいりますが、入っているのは ${m[2]} です`, hint: "Go を新しくしましょう（go.dev/dl）" })],
   [/undefined: (\w+)/, (m) => `${q(m[1])}は作られていません（つづりか import のまちがい）`],
   [/declared and not used: (\w+)|(\w+) declared (?:and|but) not used/, (m) => ({ text: `${q(m[1] ?? m[2])}を作りましたが使っていません（Go ではエラーです）`, hint: "使わないなら消すか _ にしましょう" })],
   [/"(.+?)" imported and not used/, (m) => `${q(m[1])}を import しましたが使っていません（Go ではエラーです）`],

@@ -4,7 +4,7 @@ import * as Blockly from "blockly/core";
 import { EditorState, Compartment } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { LanguageDescription } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
+import { languages } from "../editor/languageList";
 import { h } from "../core/dom";
 import { icon } from "../ui/icons";
 import { toast } from "../ui/toast";

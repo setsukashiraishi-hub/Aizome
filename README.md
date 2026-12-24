@@ -42,6 +42,21 @@
 - メニューの AI →「組み立て用のひな形を入れる」で見本が入ります
 - 小さいモデル（1.5b）だと組み立ての質が落ちます。できれば `qwen2.5-coder:7b` 以上を使ってください
 
+### 0.67.0：新しい書き方にそろえる（Go 1.22〜1.27・Java 25・Python 3.14・C++23 など）
+
+- **Go**：`for range 6` のように、くり返しの変数を書かない range（Go 1.22〜）で「書き方がおかしい」と出ていたのを直しました。`type Set[T comparable] = …`（型引数つきの別名、Go 1.24〜）・型引数つきのメソッド（Go 1.27〜）・`new(式)`（Go 1.26〜）も読めます
+  - 行の説明：イテレーター（`iter.Seq`・`yield`）・`maps.Keys`・`strings.Lines` などを、正しく「順に出す値」と説明します
+  - コード辞書に「新しい書き方（Go 1.21〜1.27）」を足しました（for range・イテレーター・min / max / clear・uuid・errors.AsType・cmp.Or など）。並べかえと goroutine の項目も、今の書き方（slices.SortFunc・wg.Go）にしました
+  - 「requires go1.22 or later」のエラーには、go.mod の版を上げる方法とボタンを出します
+  - 値を見る（F6）：`slices.Sort(xs)` などのあとの xs の値も記録し、`_` やパッケージ名のせいでビルドできなくなるのを直しました
+  - import の提案に slices・maps・cmp・iter・uuid などを足し、rand は math/rand/v2 を提案します
+- **Java**：`Map<String, List<Integer>>` の「>>」と `new int[3][4]` で、まちがいでないのに「書き方がおかしい」と出ていたのを直しました。Java 25 の、ファイルにいきなり書く `void main()`・`IO.println`、switch の `->`・`when`・record・テキストブロック（`"""`）も読めて、行の説明が出ます
+- **Python**：3.14 の `t"…"`（テンプレート文字列）と `except A, B:`、3.13 の `class C[T = int]`、`def f[*Ts]` などを読めるようにしました。`if (n := len(a)) > 10:` や `case` の説明も直しました
+- **C・C++**：`std::vector<int> v{1, 2, 3};`（3 つ以上）で出ていたまちがいを直し、C23 の `typeof`、C++23 の `if consteval`・`this` を書く引数、型引数つきのラムダ、C++17 の `if (初期化; 条件)` を読めるようにしました
+- **C#・Kotlin・Swift・Rust**：`"""` の文字列（C# 11 の生の文字列・Kotlin・Swift）、Rust の `r#"…"#`、Swift の `#"…"#` で「引用符が閉じていません」と出ていたのを直しました。C# の `x is { Length: > 0 }` も
+- **JavaScript・TypeScript・PHP・CSS**：`import … with { type: "json" }`・`[a: string, b?: number]`・`typeof import("…")`・`<in out T>`、PHP 8.4〜8.5 の `readonly class`・`private(set)`・`|>`、CSS の `if()`・`url(data:…;base64,…)` を読めるようにしました
+- **行の説明**：Java・C++・C#・Kotlin・Swift の「中身を順に取り出す for」（`for (String s : list)`・`foreach`・`for (x in list)`）が「〜のあいだ繰り返します」になっていたのを直しました。1 行で書いた `if (…) 文;` も、条件と中身に分けて説明します
+
 ### 0.66.0：JavaScript に超対応（ブラウザで実行・コンソール・値を見る・日本語の補完と説明）
 
 - **ブラウザで実行**：document・alert・canvas などを使う JavaScript は、▶（F5）で右のプレビューに出して動かします。同じフォルダの HTML がそのスクリプトを読みこんでいれば、その HTML ごと動かします。保存していない中身でも動きます。require・process などを使うコードは今までどおり Node.js（ターミナル）で、どちらでもないコードは Node.js（入っていなければブラウザ）で動かします。場所は設定の「JavaScript を動かす場所」でも、コマンドの「ブラウザで実行（Alt+F5）」「Node.js で実行」でも選べます

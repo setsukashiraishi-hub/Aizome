@@ -286,8 +286,36 @@ function python(line: string): string | null {
     const one = mods.length === 1 ? moduleMeaning(mods[0], "python") : null;
     return `${mods.join("・")}${one ? `（${one}）` : ""} を読み込みます`;
   }
-  if ((m = /^(async\s+)?def\s+(\w+)\s*\((.*)\)\s*(?:->\s*([^:]+?))?\s*:\s*(\S.*)?$/.exec(s))) return pyDef(m[2], m[3], m[4], !!m[1], m[5]);
-  if ((m = /^class\s+(\w+)\s*(\((.*)\))?\s*:/.exec(s))) return m[3] ? `${m[3]} をもとにしたクラス ${m[1]} を定義します` : `クラス ${m[1]} を定義します`;
+  // def f[T](…)・class C[T]（型引数。Python 3.12〜）
+  if ((m = /^(async\s+)?def\s+(\w+)\s*(?:\[([^\]]*)\])?\s*\((.*)\)\s*(?:->\s*([^:]+?))?\s*:\s*(\S.*)?$/.exec(s))) {
+    const d = pyDef(m[2], m[4], m[5], !!m[1], m[6]);
+    return m[3] && d ? `${d}（型 ${m[3]} を使う）` : d;
+  }
+  if ((m = /^class\s+(\w+)\s*(?:\[([^\]]*)\])?\s*(\((.*)\))?\s*:/.exec(s))) {
+    const tp = m[2] ? `（型 ${m[2]} を使う）` : "";
+    return m[4] ? `${m[4]} をもとにしたクラス ${m[1]} を定義します${tp}` : `クラス ${m[1]} を定義します${tp}`;
+  }
+  // msg = t"Hello {name}"（テンプレート文字列。Python 3.14〜）
+  if ((m = /^(\w+)\s*=\s*(?:[tT][rR]?|[rR][tT])(["'])(.*)\2$/.exec(s))) return `${m[1]} に テンプレート文字列「${cut(m[3].replace(/\{([^{}]*)\}/g, "〔$1〕"), 30)}」を入れます（t 文字列）`;
+  // type Point = tuple[float, float]（型の別名。Python 3.12〜）
+  if ((m = /^type\s+(\w+)\s*(?:\[([^\]]*)\])?\s*=\s*(.+)$/.exec(s))) return `${cut(m[3], 30)} の別名 ${m[1]} を作ります${m[2] ? `（型 ${m[2]} を使う）` : ""}`;
+  // if (n := len(a)) > 10:（:= で入れながら比べる）
+  if ((m = /^(if|elif|while)\s+\(\s*(\w+)\s*:=/.exec(s)) && s.endsWith(":")) {
+    const open = s.indexOf("(");
+    const close = matchParen(s, open);
+    const inner = close > 0 ? /^\s*\w+\s*:=\s*(.+)$/.exec(s.slice(open + 1, close)) : null;
+    if (inner) {
+      const rest = s.slice(close + 1, -1).trim();
+      const head = m[1] === "elif" ? "そうでなく、" : "";
+      const what = nounOf(inner[1], "python") ?? cut(inner[1], 20) + " ";
+      const c = rest ? cond(`${m[2]} ${rest}`, "python") : `${m[2]} が空でない`;
+      return m[1] === "while" ? `${m[2]} に ${what}を入れて、${c}あいだ繰り返します`.replace(/ あいだ/, " のあいだ") : `${head}${m[2]} に ${what}を入れて、もし ${c}なら`;
+    }
+  }
+  if ((m = /^(if|elif|while)\s+(\w+)\s*:=\s*(.+?)\s*:\s*$/.exec(s))) {
+    const what = nounOf(m[3], "python") ?? cut(m[3], 20);
+    return m[1] === "while" ? `${m[2]} に ${what}を入れて、空でないあいだ繰り返します` : `${m[1] === "elif" ? "そうでなく、" : ""}${m[2]} に ${what}を入れて、それが空でなければ`;
+  }
   if ((m = /^for\s+(.+?)\s+in\s+range\((.*)\)\s*:/.exec(s))) {
     const r = describeRange(splitArgs(m[2]));
     return r ? `${m[1]} を ${r}変えながら繰り返します` : `${m[1]} を数えながら繰り返します`;
@@ -299,11 +327,22 @@ function python(line: string): string | null {
   if ((m = /^for\s+(.+?),\s*(.+?)\s+in\s+enumerate\((.+)\)\s*:/.exec(s))) return `${m[3]} の中身を、番号 ${m[1]} と一緒に 1 つずつ ${m[2]} に入れて繰り返します`;
   if ((m = /^for\s+(.+?)\s+in\s+(.+?)\s*:/.exec(s))) return `${cut(m[2])} の中身を 1 つずつ ${m[1]} に入れて繰り返します`;
   if (/^while\s+(True|1)\s*:/.test(s)) return "ずっと繰り返します（break で抜けます）";
-  if ((m = /^while\s+(.+?)\s*:/.exec(s))) return `${cond(m[1], "python")}のあいだ繰り返します`;
-  if ((m = /^if\s+(.+?)\s*:/.exec(s))) return `もし ${cond(m[1], "python")}なら`;
-  if ((m = /^elif\s+(.+?)\s*:/.exec(s))) return `そうでなく、もし ${cond(m[1], "python")}なら`;
+  if ((m = /^while\s+(.+)\s*:\s*$/.exec(s)) || (m = /^while\s+(.+?)\s*:/.exec(s))) return `${durOf(cond(m[1], "python"))}繰り返します`;
+  // 条件の中の x[1:3] の「:」で切らないように、行の終わりの「:」まで
+  if ((m = /^if\s+(.+)\s*:\s*$/.exec(s)) || (m = /^if\s+(.+?)\s*:/.exec(s))) return `もし ${cond(m[1], "python")}なら`;
+  if ((m = /^elif\s+(.+)\s*:\s*$/.exec(s)) || (m = /^elif\s+(.+?)\s*:/.exec(s))) return `そうでなく、もし ${cond(m[1], "python")}なら`;
   if (/^else\s*:/.test(s)) return "そうでなければ";
   if (/^try\s*:/.test(s)) return "エラーが起きるかもしれない処理を試します";
+  // except* ValueError as eg:（エラーのグループ。Python 3.11〜）
+  if ((m = /^except\s*\*\s*\(?([\w.,\s]+?)\)?(?:\s+as\s+(\w+))?\s*:/.exec(s))) {
+    const kinds = m[1].split(",").map((x) => x.trim()).filter(Boolean);
+    return `まとめて起きたエラー（グループ）の中に ${kinds.join(" か ")} があったら${m[2] ? `（${m[2]} に入ります）` : ""}`;
+  }
+  // except ValueError, TypeError:（かっこなしで並べる。Python 3.14〜）・except (A, B) as e:
+  if ((m = /^except\s+\(?([\w.]+(?:\s*,\s*[\w.]+)*)\)?(?:\s+as\s+(\w+))?\s*:/.exec(s))) {
+    const kinds = m[1].split(",").map((x) => x.trim()).filter(Boolean);
+    return `${kinds.join(" か ")} のエラーが起きたら${m[2] ? `（エラーは ${m[2]} に入ります）` : ""}`;
+  }
   if ((m = /^except\s+(\w+)/.exec(s))) return `${m[1]} のエラーが起きたら`;
   if (/^except\s*:/.test(s)) return "何かエラーが起きたら";
   if (/^finally\s*:/.test(s)) return "最後に必ず行う処理";
@@ -332,9 +371,9 @@ function python(line: string): string | null {
   if (/^raise$/.test(s)) return "今のエラーをもう一度起こします";
   if ((m = /^del\s+(.+)$/.exec(s))) return `${cut(m[1])} を消します`;
   if ((m = /^assert\s+(.+?)(?:,\s*(.+))?$/.exec(s))) return `${condIf(m[1], "python")}であることを確かめます（違えばエラー）`;
-  if ((m = /^match\s+(.+?)\s*:/.exec(s))) return `${cut(m[1])} の値によって分けます`;
+  if ((m = /^match\s+(.+)\s*:\s*$/.exec(s)) || (m = /^match\s+(.+?)\s*:/.exec(s))) return `${cut(m[1])} の値によって分けます`;
   if (/^case\s+_\s*:/.test(s)) return "どれにも当てはまらないとき";
-  if ((m = /^case\s+(.+?)\s*:/.exec(s))) return `${cut(m[1])} のとき`;
+  if ((m = /^case\s+(.+)\s*:\s*$/.exec(s)) || (m = /^case\s+(.+?)\s*:/.exec(s))) return pyCase(m[1]);
   if (/^return\s*$/.test(s)) return "関数を終わります";
   if ((m = /^return\s+(.+)$/.exec(s))) return returns(m[1], "python");
   if (/^break$/.test(s)) return "繰り返しを抜けます";
@@ -349,6 +388,40 @@ function python(line: string): string | null {
   if ((m = /^([\w.]+)\.write\((.+)\)$/.exec(s))) return `${cut(m[2], 20)} をファイルに書き込みます`;
   if ((m = /^time\.sleep\((.+)\)$/.exec(s))) return `${m[1]} 秒待ちます`;
   return stmt(s, "python") ?? assignment(s, "python");
+}
+
+/** match の case のパターン：{"a": x} → 辞書の形、[x, *rest] → 並びの形、Point(x=0) → クラスの形、if で条件つき */
+function pyCase(pattern: string): string {
+  let p = pattern.trim();
+  let guard = "";
+  const g = /^(.+?)\s+if\s+(.+)$/.exec(p);
+  if (g && !/^["']/.test(g[2])) {
+    p = g[1];
+    guard = /^\w+$/.test(g[2].trim()) ? `${g[2].trim()} が空でない` : cond(g[2], "python");
+  }
+  let as = "";
+  const a = /^(.+)\s+as\s+(\w+)$/.exec(p);
+  if (a) {
+    p = a[1];
+    as = `（${a[2]} として使う）`;
+  }
+  let what: string;
+  if (/^\{/.test(p)) what = `${cut(p, 28)} の形の辞書`;
+  else if (/^\[/.test(p) || /^\(.*,.*\)$/.test(p)) what = `${cut(p, 28)} の形の並び`;
+  else if (/^[A-Z][\w.]*\(.*\)$/.test(p)) what = `${p.slice(0, p.indexOf("("))}${p.endsWith("()") ? "" : `（${cut(p.slice(p.indexOf("(") + 1, -1), 20)}）`}`;
+  else if (/^\w+\(\)$/.test(p)) what = typeLabel(p.slice(0, -2), "python");
+  else what = splitArgs(p.replace(/\s*\|\s*/g, ", ")).map((x) => cut(x, 20)).join(" か ");
+  return guard ? `${what}で、${whenOf(guard)}${as}` : `${what} のとき${as}`;
+}
+
+/** 条件の言葉に「とき」をつける（式のまま・「〜が真」のときは「のとき」） */
+function whenOf(c: string): string {
+  return /(\s|真)$/.test(c) ? `${c}のとき` : `${c}とき`;
+}
+
+/** 条件の言葉に「あいだ」をつける（「x が 0 より大きいあいだ」「x > 0 のあいだ」） */
+function durOf(c: string): string {
+  return /(\s|真)$/.test(c) ? `${c}のあいだ` : `${c}あいだ`;
 }
 
 // ───────── JavaScript / TypeScript
@@ -371,13 +444,19 @@ function matchParen(s: string, open: number): number {
 }
 
 function js(line: string): string | null {
-  const s = line.trim().replace(/;$/, "");
+  let s = line.trim().replace(/;$/, "");
   let m: RegExpExecArray | null;
+  // import … with { type: "json" }（読み込むものの種類を書く。ES2025）
+  let attr = "";
+  if ((m = /^(import\s.+?|export\s.+?\sfrom\s+["'].+?["'])\s+(?:with|assert)\s*\{\s*type\s*:\s*["'](\w+)["']\s*\}$/.exec(s))) {
+    s = m[1];
+    attr = `（${m[2].toUpperCase()} として）`;
+  }
   if ((m = /^import\s+(.+?)\s+from\s+["'](.+)["']$/.exec(s))) {
     const mean = moduleMeaning(m[2], "js");
-    return `${m[2]}${mean ? `（${mean}）` : ""} から ${cut(m[1].replace(/[{}]/g, "").trim(), 24)} を読み込みます`;
+    return `${m[2]}${mean ? `（${mean}）` : ""} から ${cut(m[1].replace(/[{}]/g, "").trim(), 24)} を読み込みます${attr}`;
   }
-  if ((m = /^import\s+["'](.+)["']$/.exec(s))) return `${m[1]} を読み込みます`;
+  if ((m = /^import\s+["'](.+)["']$/.exec(s))) return `${m[1]} を読み込みます${attr}`;
   if ((m = /^(?:const|let|var)\s+(\w+)\s*=\s*require\(["'](.+)["']\)$/.exec(s))) return `${m[2]} を ${m[1]} という名前で読み込みます`;
   if ((m = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(\w*)\s*\(([^)]*)\)\s*(?::\s*([^{]+?))?\s*\{?$/.exec(s))) {
     const params = splitArgs(m[2]).map(tsParam).filter(Boolean);
@@ -435,7 +514,7 @@ function js(line: string): string | null {
   if ((m = /^for\s*\(\s*(?:const|let|var)\s+(.+?)\s+of\s+(.+?)\s*\)/.exec(s))) return `${cut(m[2])} の中身を 1 つずつ ${m[1]} に入れて繰り返します`;
   if ((m = /^for\s*\(\s*(?:const|let|var)\s+(.+?)\s+in\s+(.+?)\s*\)/.exec(s))) return `${cut(m[2])} の項目名を 1 つずつ ${m[1]} に入れて繰り返します`;
   if (/^while\s*\(\s*true\s*\)/.test(s)) return "ずっと繰り返します（break で抜けます）";
-  if ((m = /^while\s*\((.+)\)\s*\{?$/.exec(s))) return `${cond(m[1], "js")}のあいだ繰り返します`;
+  if ((m = /^while\s*\((.+)\)\s*\{?$/.exec(s))) return `${durOf(cond(m[1], "js"))}繰り返します`;
   // if (…) のかっこの中と、同じ行のうしろ（if (x) return; のような 1 行の if）
   const ifp = /^(\}?\s*else\s+)?if\s*\(/.exec(s);
   if (ifp) {
@@ -480,6 +559,19 @@ function js(line: string): string | null {
 function cLike(line: string): string | null {
   const s = line.trim().replace(/;$/, "");
   let m: RegExpExecArray | null;
+  // 1 行で書いた if (…) 文・for (…) 文：かっこの対応を見て、条件と中身に分けて説明する
+  if ((m = /^(if|for|foreach|while)\s*\(/.exec(s))) {
+    const open = s.indexOf("(");
+    const close = matchParen(s, open);
+    const rest = close > 0 ? s.slice(close + 1).trim() : "";
+    if (rest && !rest.startsWith("{")) {
+      const head = cLike(`${s.slice(0, close + 1)} {`);
+      if (head) {
+        const body = cLike(rest) ?? `${cut(rest, 24)} をします`;
+        return m[1] === "if" ? `${head}、${body}` : `${head}（そのたびに：${body}）`;
+      }
+    }
+  }
   if ((m = /^(?:printf|puts)\((.*)\)$/.exec(s))) {
     const args = splitArgs(m[1]);
     const lit = stringLiteral(args[0] ?? "");
@@ -494,14 +586,92 @@ function cLike(line: string): string | null {
     return d.replace("表示します", m[1] === "Error" ? "エラーとしてコンソールに表示します" : m[1] === "Warning" ? "注意としてコンソールに表示します" : "コンソールに表示します");
   }
   if ((m = /^(?:println|print)\((.*)\)$/.exec(s))) return describeShown(splitArgs(m[1]), "c");
+  // Java 25 の IO.println・IO.print
+  if ((m = /^IO\.print(ln)?\((.*)\)$/.exec(s))) {
+    const d = describeShown(splitArgs(m[2]), "c");
+    return m[1] ? d : d.replace(/表示します$/, "表示します（改行しない）");
+  }
+  // C++23 の std::println・std::print（{} に値が入る）
+  if ((m = /^std::print(ln)?\((.*)\)$/.exec(s))) {
+    const args = splitArgs(m[2]);
+    const lit = stringLiteral(args[0] ?? "");
+    if (lit !== null) {
+      const text = bracesFilled(lit, args.slice(1));
+      return `「${cut(text.replace(/（改行）$/, ""), 60)}」と表示します${m[1] || /（改行）$/.test(text) ? "" : "（改行しない）"}`;
+    }
+  }
   if ((m = /^(?:std::)?cin\s*>>\s*(.+)$/.exec(s))) return `入力を読み取って ${m[1].split(">>").map((x) => x.trim()).join("・")} に入れます`;
   if ((m = /^System\.out\.print(?:ln)?\((.*)\)$/.exec(s))) return describeShown(splitArgs(m[1]), "c");
   if ((m = /^Console\.Write(?:Line)?\((.*)\)$/.exec(s))) return describeShown(splitArgs(m[1]), "c");
   if ((m = /^(?:println|print)!\((.*)\)$/.exec(s))) {
     const args = splitArgs(m[1]);
     const lit = stringLiteral(args[0] ?? "");
-    return lit !== null ? `「${cut(lit.replace(/\{[^}]*\}/g, "〔値〕"), 30)}」と表示します` : null;
+    return lit !== null ? `「${cut(bracesFilled(lit, args.slice(1)), 40)}」と表示します` : null;
   }
+  // ── 中身を順に取り出す for
+  // C++ の for (auto& [k, v] : m)（分けて受け取る。C++17）
+  if ((m = /^for\s*\(\s*(?:const\s+)?auto\s*[&*]{0,2}\s*\[([\w\s,]+)\]\s*:\s*(.+)\)\s*\{?$/.exec(s))) return `${cut(m[2])} の中身を 1 つずつ取り出して、${m[1].split(",").map((x) => x.trim()).join("・")} に分けて入れて繰り返します`;
+  // C++20 の for (int i = 0; auto x : v)（最初に 1 文書ける）
+  if ((m = /^for\s*\(\s*([^;]+);\s*(?:const\s+)?[\w:<>]+\s*[&*]{0,2}\s*(\w+)\s*:\s*(.+)\)\s*\{?$/.exec(s))) return `${cut(m[1], 16)} をしてから、${cut(m[3])} の中身を 1 つずつ ${m[2]} に入れて繰り返します`;
+  // Java・C++ の for (型 名前 : 並び)
+  if ((m = /^for\s*\(\s*(?:final\s+|const\s+)*([\w.:<>,?[\]\s]+?)\s*[&*]{0,2}\s*\b(\w+)\s*:\s*([^:].*)\)\s*\{?$/.exec(s)) && !/[;=]/.test(m[1])) return `${cut(m[3])} の中身を 1 つずつ ${m[2]} に入れて繰り返します`;
+  // C# の foreach
+  if ((m = /^(?:await\s+)?foreach\s*\(\s*var\s*\(([\w\s,]+)\)\s+in\s+(.+)\)\s*\{?$/.exec(s))) return `${cut(m[2])} の中身を 1 つずつ取り出して、${m[1].split(",").map((x) => x.trim()).join("・")} に分けて入れて繰り返します`;
+  if ((m = /^(?:await\s+)?foreach\s*\(\s*(?:[\w.<>,?[\]]+\s+)?(\w+)\s+in\s+(.+)\)\s*\{?$/.exec(s))) return `${cut(m[2])} の中身を 1 つずつ ${m[1]} に入れて繰り返します`;
+  // Kotlin の for (x in …)・Swift の for x in …（0 until n・0..<n・0...n などの範囲も）
+  if ((m = /^for\s*\(\s*(\w+)\s+in\s+(.+)\)\s*\{?$/.exec(s)) || (m = /^for\s+(\w+)\s+in\s+(.+?)\s*\{$/.exec(s))) {
+    const r = rangeOf(m[2], s.startsWith("for ("));
+    if (r) return /ながら$/.test(r) ? `${m[1]} を ${r}繰り返します` : `${m[1]} を ${r}変えながら繰り返します`;
+    return `${cut(m[2])} の中身を 1 つずつ ${m[1]} に入れて繰り返します`;
+  }
+  // Kotlin の for ((k, v) in m)・Rust・Swift の for (i, x) in …
+  if ((m = /^for\s*\(\s*\(([\w\s,]+)\)\s+in\s+(.+)\)\s*\{?$/.exec(s)) || (m = /^for\s+\(([\w\s,]+)\)\s+in\s+(.+?)\s*\{$/.exec(s))) {
+    const names = m[1].split(",").map((x) => x.trim());
+    const en = /^&?(.+?)(?:\.(?:iter|into_iter|iter_mut|chars)\(\))?\.enumerated?\(\)$/.exec(m[2]);
+    if (en && names.length === 2) return `${cut(en[1])} の中身を、番号 ${names[0]} と一緒に 1 つずつ ${names[1]} に入れて繰り返します`;
+    return `${cut(m[2].replace(/^&/, ""))} の中身を 1 つずつ取り出して、${names.join("・")} に分けて入れて繰り返します`;
+  }
+  // ── switch の「->」（Java 14〜。型や形で分ける・when で条件をつける Java 21〜）
+  if ((m = /^case\s+null\s*,\s*default\s*->\s*(.*)$/.exec(s))) return `null か、どれにも当てはまらないとき${arrowTail(m[1])}`;
+  if ((m = /^case\s+(.+?)\s+when\s+(.+?)\s*->\s*(.*)$/.exec(s))) {
+    const pt = javaPattern(m[1]);
+    return `${pt.what}で、${whenOf(cond(m[2], "c"))}${pt.use ? `（${pt.use}）` : ""}${arrowTail(m[3])}`;
+  }
+  if ((m = /^case\s+(.+?)\s*->\s*(.*)$/.exec(s))) {
+    const parts = splitArgs(m[1]).map((x) => javaPattern(x));
+    const uses = parts.map((x) => x.use).filter(Boolean);
+    return `${parts.map((x) => x.what).join("・")} のとき${uses.length ? `（${uses.join("・")}）` : ""}${arrowTail(m[2])}`;
+  }
+  if ((m = /^default\s*->\s*(.*)$/.exec(s))) return `どれにも当てはまらないとき${arrowTail(m[1])}`;
+  // break ラベル・continue ラベル（Java など）
+  if ((m = /^(break|continue)\s+([A-Za-z_]\w*)$/.exec(s))) return m[1] === "break" ? `ラベル ${m[2]} の繰り返しを抜けます` : `ラベル ${m[2]} の繰り返しの次へ進みます`;
+  // C++20 のコルーチン
+  if ((m = /^co_yield\s+(.+)$/.exec(s))) return `${cut(m[1], 20)} を 1 つ渡して、次に呼ばれるまで一時停止します（co_yield）`;
+  if ((m = /^co_return\s*(.*)$/.exec(s))) return m[1] ? `${cut(m[1], 20)} を返して、コルーチンを終わります` : "コルーチンを終わります";
+  if ((m = /^co_await\s+(.+)$/.exec(s))) return `${cut(m[1], 24)} が終わるまで待ちます（co_await）`;
+  // throw new X("…")（わざとエラーを起こす）
+  if ((m = /^throw\s+new\s+([\w.]+)\((.*)\)$/.exec(s))) {
+    const msg = stringLiteral(splitArgs(m[2])[0] ?? "");
+    return `わざとエラー ${m[1]} を起こします${msg ? `（「${cut(msg, 20)}」）` : ""}`;
+  }
+  // switch の結果を決める yield（Java）。PHP の yield $x は、値を 1 つ渡して一時停止
+  if ((m = /^yield\s+(?!return\b|break\b)(.+)$/.exec(s))) return m[1].startsWith("$") ? `${cut(m[1], 20)} を 1 つ渡して、次に呼ばれるまで一時停止します` : `switch の結果を ${cut(m[1], 20)} にします（yield）`;
+  // instanceof のあとに名前・形（Java 16〜21）
+  if ((m = /^if\s*\(\s*([\w.]+)\s+instanceof\s+([\w.]+)\s*\((.*)\)\s*\)\s*\{?$/.exec(s))) return `もし ${m[1]} が ${m[2]} なら（中の ${splitArgs(m[3]).map((x) => x.trim().split(/\s+/).pop()).join("・")} を取り出して使う）`;
+  if ((m = /^if\s*\(\s*([\w.]+)\s+instanceof\s+([\w.<>?[\]]+)\s+(\w+)\s*(?:&&\s*(.+?))?\s*\)\s*\{?$/.exec(s))) return `もし ${m[1]} が ${typeLabel(m[2], "c")}なら（${m[3]} として使う）${m[4] ? `、かつ ${cond(m[4], "c")}なら` : ""}`;
+  // record（Java 16〜・C# 9〜）・sealed（Java 17〜）
+  if ((m = /^(?:(?:public|private|protected|internal|static|sealed|abstract|readonly|partial|final|value)\s+)*record\s+(?:struct\s+|class\s+)?(\w+)(?:<[^>]*>)?\s*\((.*)\)/.exec(s))) {
+    const fields = splitArgs(m[2]).map((x) => x.trim().split(/\s+/).pop()).filter(Boolean);
+    return `データをまとめた型（レコード）${m[1]} を定義します${fields.length ? `（${fields.join("・")} を持つ）` : ""}`;
+  }
+  if ((m = /^(?:(?:public|private|protected|internal|static|abstract|sealed|non-sealed)\s+)*interface\s+(\w+)(?:<[^>]*>)?(?:\s+extends\s+[\w.,\s<>]+?)?(?:\s+permits\s+([\w.,\s]+?))?\s*\{?\s*\}?$/.exec(s))) {
+    return m[2] ? `${m[2].split(",").map((x) => x.trim()).join("・")} だけが実装できるインターフェース ${m[1]} を定義します` : `インターフェース ${m[1]}（持っていてほしいメソッドの決まり）を定義します`;
+  }
+  // C++ の std::vector<int> v{1, 2, 3}（{ } で最初の値を入れる）・auto [a, b] = p（分けて受け取る）
+  if ((m = /^((?:const\s+)?[A-Za-z_][\w:]*(?:<.+>)?)\s+(\w+)\s*\{(.*)\}$/.exec(s)) && !/^(class|struct|enum|union|namespace|interface|record|return|else|do|try)\b/.test(s)) {
+    return `${typeLabel(m[1], "c")}の変数 ${m[2]} を作り、${m[3].trim() ? `{${cut(m[3], 20)}} を入れます` : "中身は 0 や空にします"}`;
+  }
+  if ((m = /^(?:const\s+)?auto\s*[&]{0,2}\s*\[([\w\s,]+)\]\s*=\s*(.+)$/.exec(s))) return `${cut(m[2], 20)} の中身を ${m[1].split(",").map((x) => x.trim()).join("・")} に分けて入れます`;
   if ((m = /^fmt\.Print(?:ln|f)?\((.*)\)$/.exec(s))) return describeShown(splitArgs(m[1]), "c");
   if ((m = /^(?:std::)?cout\s*<<\s*(.+)$/.exec(s))) {
     const parts = m[1].split("<<").map((p) => p.trim()).filter((p) => !/^(std::)?endl$/.test(p));
@@ -557,7 +727,7 @@ function cLike(line: string): string | null {
   if ((m = /^if\s*\((.+)\)\s*\{?$/.exec(s)) || (m = /^if\s+(.+?)\s*\{?$/.exec(s))) return `もし ${cond(m[1], "c")}なら`;
   if (/^\}?\s*else\s*\{?$/.test(s)) return "そうでなければ";
   if (/^(while\s*\(\s*(true|1)\s*\)|loop)\s*\{?$/.test(s)) return "ずっと繰り返します（break で抜けます）";
-  if ((m = /^while\s*\((.+)\)\s*\{?$/.exec(s)) || (m = /^while\s+(.+?)\s*\{?$/.exec(s))) return `${cond(m[1], "c")}のあいだ繰り返します`;
+  if ((m = /^while\s*\((.+)\)\s*\{?$/.exec(s)) || (m = /^while\s+(.+?)\s*\{?$/.exec(s))) return `${durOf(cond(m[1], "c"))}繰り返します`;
   if (/^return$/.test(s)) return "関数を終わります";
   if ((m = /^yield\s+return\s+(.+)$/.exec(s))) {
     const n = nounOf(m[1], "c");
@@ -576,6 +746,49 @@ function cLike(line: string): string | null {
   // 型つきの宣言：int x = 5 / float speed = Mathf.Sqrt(a) / var list = new List<int>() / val x = …
   if ((m = /^(?:(?:public|private|protected|internal|static|readonly|final|const|volatile|unsigned|signed|val|var|auto|let)\s+)*(?:[\w.]+(?:<[^=]*>)?(?:\[\])*\??\*?\s+)?\*?(\w+)\s*(?::\s*[\w<>?[\]., ]+)?\s*=\s*(?!=)(.+)$/.exec(s)) && !/^(return|if|while|for)\b/.test(s)) return assignment(`${m[1]} = ${m[2]}`, "c");
   return assignment(s, "c");
+}
+
+/** "{} と {}" の {} に、順に値を入れて見せる（C++ の std::format・Rust の println! など） */
+function bracesFilled(lit: string, args: string[]): string {
+  let k = 0;
+  return lit.replace(/\{\{|\}\}|\{([^{}]*)\}/g, (all, inner: string | undefined) => {
+    if (all === "{{") return "{";
+    if (all === "}}") return "}";
+    const name = (inner ?? "").split(":")[0].trim();
+    const v = /^\d+$/.test(name) ? args[Number(name)] : name ? name : args[k++];
+    return `〔${cut(v ?? "値", 12)}〕`;
+  });
+}
+
+/** Kotlin・Swift の範囲：0 until n・0..<n → 0 から n−1 まで、0..n・0...n → 0 から n まで、n downTo 0 */
+function rangeOf(r: string, kotlin: boolean): string | null {
+  const minus1 = (x: string) => (/^\d+$/.test(x) ? String(Number(x) - 1) : `${x}−1`);
+  let m: RegExpExecArray | null;
+  if ((m = /^(\S+?)\s+until\s+(\S+)$/.exec(r)) || (m = /^(\S+?)\s*\.\.<\s*(\S+)$/.exec(r))) return `${m[1]} から ${minus1(m[2])} まで`;
+  if ((m = /^(\S+?)\s+downTo\s+(\S+?)(?:\s+step\s+(\S+))?$/.exec(r))) return `${m[1]} から ${m[2]} まで${m[3] ? ` ${m[3]} ずつ` : " 1 ずつ"}減らしながら`;
+  if ((m = /^(\S+?)\s*\.\.\.\s*(\S+)$/.exec(r))) return `${m[1]} から ${m[2]} まで`;
+  if (kotlin && (m = /^(\S+?)\s*\.\.\s*(\S+?)(?:\s+step\s+(\S+))?$/.exec(r))) return `${m[1]} から ${m[2]} まで${m[3] ? ` ${m[3]} ずつ` : ""}`;
+  // Rust：0..=n は n まで、0..n は n−1 まで
+  if (!kotlin && (m = /^(\S+?)\s*\.\.=\s*(\S+)$/.exec(r))) return `${m[1]} から ${m[2]} まで`;
+  if (!kotlin && (m = /^(\S+?)\s*\.\.\s*(\S+)$/.exec(r))) return `${m[1]} から ${minus1(m[2])} まで`;
+  return null;
+}
+
+/** switch の「->」の右：値ならその値に、{ ならブロック、throw ならエラー */
+function arrowTail(t: string): string {
+  const x = t.trim().replace(/;$/, "");
+  if (!x || x === "{") return "";
+  if (/^throw\b/.test(x)) return "：エラーを起こします";
+  return `：${cut(x, 24)}`;
+}
+
+/** Java の case のパターン：Integer i → Integer（整数）／i として使う、Point(var x, var y) → Point／中の x・y を取り出す */
+function javaPattern(p: string): { what: string; use: string } {
+  const x = p.trim();
+  let m: RegExpExecArray | null;
+  if ((m = /^([A-Z][\w.]*)\s*\((.*)\)$/.exec(x))) return { what: m[1], use: `中の ${splitArgs(m[2]).map((a) => a.trim().split(/\s+/).pop()).join("・")} を取り出す` };
+  if ((m = /^([A-Za-z][\w.<>?[\]]*)\s+(\w+)$/.exec(x))) return { what: typeLabel(m[1], "c"), use: `${m[2]} として使う` };
+  return { what: cut(x, 16), use: "" };
 }
 
 const UNITY_EVENTS: Record<string, string> = {
@@ -697,6 +910,20 @@ function explainLineRaw(line: string, lang: ExplainLang): string | null {
   if (isTrivial(line)) return null;
   // 行末のコメントは取り除いてから見る
   const code = line.replace(/\s+(#|\/\/)\s.*$/, "");
+  // String text = """（Java のテキストブロック・C# の生の文字列・Python・Kotlin・Swift の何行もの文字列）
+  {
+    const mm = /^(?:[\w<>[\],.?]+\s+)?(?:val\s+|var\s+|let\s+|const\s+)?([A-Za-z_]\w*)\s*(?::\s*[\w<>?]+\s*)?=\s*(?:[$@]{0,3}|[rRbBfFtT]{0,2})("""+|\'\'\')\s*$/.exec(code.trim());
+    if (mm) return `${mm[1]} に、下の行から ${mm[2]} までの何行もの文字列を入れます`;
+  }
+  if (lang === "c") {
+    const s = code.trim().replace(/;$/, "");
+    let m: RegExpExecArray | null;
+    // String s = switch (day) {（Java の switch 式）・var d = p switch {（C# の switch 式）
+    if ((m = /^(?:[\w<>[\],.?]+\s+)?(\w+)\s*=\s*switch\s*\((.+)\)\s*\{$/.exec(s))) return `${cut(m[2], 20)} の値によって分けて、その結果を ${m[1]} に入れます（下の case で決めます）`;
+    if ((m = /^(?:[\w<>[\],.?]+\s+)?(\w+)\s*=\s*(.+?)\s+switch\s*\{?$/.exec(s))) return `${cut(m[2], 20)} の値や形によって分けて、その結果を ${m[1]} に入れます（下で決めます）`;
+    // var q = p with { Age = 4 }（C# のレコードのコピー）
+    if ((m = /^(?:[\w<>[\],.?]+\s+)?(\w+)\s*=\s*(\w+)\s+with\s*\{(.*)\}$/.exec(s))) return `${m[2]} をコピーして、${cut(m[3].trim(), 24)} にかえたものを ${m[1]} に入れます`;
+  }
   // 型を書いて変数を作る行：「string（文字列）の変数 a を作り、文字「hello」を入れます」
   const typed = typedDecl(code, lang);
   if (typed) return typed;
@@ -877,7 +1104,28 @@ function goType(t: string): string {
   if ((m = /^map\[(.+?)\](.+)$/.exec(s))) return `${goType(m[1])} をキー・${goType(m[2])} を値にするマップ`;
   if ((m = /^chan\s+(.+)$/.exec(s))) return `${goType(m[1])} を送り合うチャネル`;
   if ((m = /^\*(.+)$/.exec(s))) return `${goType(m[1])} の場所（ポインタ）`;
+  // イテレーター（Go 1.23〜）
+  if ((m = /^iter\.Seq\[(.+)\]$/.exec(s))) return `${goType(m[1])} を順に出すイテレーター`;
+  if ((m = /^iter\.Seq2\[(.+)\]$/.exec(s))) {
+    const [k, v] = splitArgs(m[1]);
+    return `${goType(k ?? "")} と ${goType(v ?? "")} の組を順に出すイテレーター`;
+  }
   return typeMeaning(s, "go") ? typeLabel(s, "go") : s;
+}
+
+/** 「(引数) 返すもの {」を、かっこの対応を見て分ける（func(T) U のような関数の型が入っていても） */
+function goSignature(rest: string): { params: string; results: string } | null {
+  if (!rest.startsWith("(")) return null;
+  let depth = 0;
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i];
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 0) return { params: rest.slice(1, i), results: rest.slice(i + 1).replace(/\{\s*$/, "").trim() };
+    }
+  }
+  return null;
 }
 
 /** Go の返すもの：int → int（整数）、(int, error) → int（整数）・error（エラー） */
@@ -885,7 +1133,8 @@ function goResults(res: string): string {
   return splitArgs(res)
     .map((r) => {
       const m = /^(\w+)\s+(.+)$/.exec(r.trim());
-      return m ? `${m[1]}：${typeLabel(m[2], "go")}` : typeLabel(r.trim(), "go");
+      const label = (t: string) => (/^iter\.Seq2?\[/.test(t.trim()) ? goType(t) : typeLabel(t, "go"));
+      return m ? `${m[1]}：${label(m[2])}` : label(r.trim());
     })
     .join("・");
 }
@@ -942,6 +1191,8 @@ function goLine(line: string): string | null {
   // ── 型・変数・定数
   if ((m = /^type\s+(\w+)(\[[^\]]+\])?\s+struct\s*\{\s*\}?$/.exec(s))) return `構造体（いくつかの値をまとめた型）${m[1]} を定義します${m[2] ? `（型 ${m[2].slice(1, -1)} を使う）` : ""}`;
   if ((m = /^type\s+(\w+)\s+interface\s*\{\s*\}?$/.exec(s))) return `インターフェース ${m[1]}（持っていてほしいメソッドの決まり）を定義します`;
+  // type Set[T comparable] = map[T]struct{}（型引数つきの別名。Go 1.24〜）
+  if ((m = /^type\s+(\w+)\[([^\]]+)\]\s*=\s*(.+)$/.exec(s))) return `型 ${m[2].trim()} を使って、${goType(m[3])} の別名 ${m[1]} を作ります`;
   if ((m = /^type\s+(\w+)\s*=\s*(.+)$/.exec(s))) return `${m[2]} の別名 ${m[1]} を作ります`;
   if ((m = /^type\s+(\w+)\s+(.+)$/.exec(s))) return `${goType(m[2])} をもとにした新しい型 ${m[1]} を定義します`;
   if (/^type\s*\($/.test(s)) return "型をまとめて定義します";
@@ -955,16 +1206,21 @@ function goLine(line: string): string | null {
   if ((m = /^var\s+([\w\s,]+?)(?:\s+([\w.*[\]]+))?\s*=\s*(.+)$/.exec(s))) return goAssign(m[1], m[3], m[2]);
   if ((m = /^const\s+(\w+)(?:\s+\w+)?\s*=\s*(.+)$/.exec(s))) return `変えられない値（定数）${m[1]} を ${cut(m[2], 20)} にします`;
   // ── 関数・メソッド
-  if ((m = /^func\s+\((\w+)\s+(\*?)(\w+)(?:\[[^\]]*\])?\)\s+(\w+)\s*\((.*?)\)\s*(.*?)\s*\{?$/.exec(s))) {
-    const res = m[6].trim().replace(/^\(|\)$/g, "");
-    const extra = [m[5].trim() ? `受け取るもの：${goParams(m[5])}` : "", res ? `返すもの：${goResults(res)}` : ""].filter(Boolean).join("／");
-    return `${typeLabel(m[3], "go")}のメソッド ${m[4]} を定義します（${m[1]} で自分を使う${m[2] ? "・* なので中身を書きかえられる" : ""}${extra ? "／" + extra : ""}）`;
+  // メソッド（型引数つきのメソッド func (s *Stack[T]) Map[U any](…) は Go 1.27〜）
+  if ((m = /^func\s+\((\w+)\s+(\*?)(\w+)(?:\[[^\]]*\])?\)\s+(\w+)(\[[^\]]+\])?\s*(\(.*)$/.exec(s))) {
+    const sig = goSignature(m[6]);
+    const res = (sig?.results ?? "").replace(/^\(|\)$/g, "");
+    const params = sig?.params ?? "";
+    const extra = [params.trim() ? `受け取るもの：${goParams(params)}` : "", res ? `返すもの：${goResults(res)}` : ""].filter(Boolean).join("／");
+    return `${typeLabel(m[3], "go")}の${m[5] ? `、型 ${m[5].slice(1, -1)} を使える` : ""}メソッド ${m[4]} を定義します（${m[1]} で自分を使う${m[2] ? "・* なので中身を書きかえられる" : ""}${extra ? "／" + extra : ""}）`;
   }
-  if ((m = /^func\s+(\w+)(\[[^\]]+\])?\s*\((.*?)\)\s*(.*?)\s*\{?$/.exec(s))) {
+  if ((m = /^func\s+(\w+)(\[[^\]]+\])?\s*(\(.*)$/.exec(s))) {
     if (m[1] === "main") return "プログラムの入口（最初に動く関数）を定義します";
     if (m[1] === "init") return "main より先に、自動で 1 回だけ動く関数（init）を定義します";
-    const res = m[4].trim().replace(/^\(|\)$/g, "");
-    const extra = [m[3].trim() ? `受け取るもの：${goParams(m[3])}` : "", res ? `返すもの：${goResults(res)}` : ""].filter(Boolean).join("／");
+    const sig = goSignature(m[3]);
+    const res = (sig?.results ?? "").replace(/^\(|\)$/g, "");
+    const params = sig?.params ?? "";
+    const extra = [params.trim() ? `受け取るもの：${goParams(params)}` : "", res ? `返すもの：${goResults(res)}` : ""].filter(Boolean).join("／");
     return `${m[2] ? `型 ${m[2].slice(1, -1)} を使える` : ""}関数 ${m[1]} を定義します${extra ? `（${extra}）` : ""}`;
   }
   if ((m = /^(\w+)\s*:?=\s*func\s*\((.*?)\)\s*(.*?)\s*\{$/.exec(s))) {
@@ -998,7 +1254,11 @@ function goLine(line: string): string | null {
       return `${vals.map((v) => typeLabel(v, "go")).join("・")} のとき`;
     return `${vals.map((v) => cut(v, 12)).join("・")} のとき`;
   }
+  // ── イテレーター（Go 1.23〜：for … range で回せる関数）
+  if ((m = /^return\s+func\s*\(\s*(\w+)\s+func\((.*?)\)\s*bool\s*\)\s*\{$/.exec(s))) return `値を 1 つずつ渡す関数（イテレーター）を作って返します（${m[1]}(値) で 1 つ渡す。for … range で回せます）`;
+  if ((m = /^if\s+!\s*(yield)\((.*)\)\s*\{$/.exec(s))) return `${cut(m[2], 16)} を渡して、受け取る側がもう要らないと言ったら（${m[1]} が false なら）`;
   // ── if（エラーの確認など）
+  if ((m = /^if\s+!\s*([\w.]+(?:\(.*\))?)\s*\{$/.exec(s))) return `もし ${cut(m[1], 24)} でないなら`;
   if (/^if\s+err\s*!=\s*nil\s*\{$/.test(s)) return "もしエラーがあったら（err が nil でなければ）";
   if (/^if\s+err\s*==\s*nil\s*\{$/.test(s)) return "もしエラーがなければ";
   if ((m = /^if\s+(\w+)\s*,\s*(\w+)\s*:=\s*(\w+)\[(.+)\]\s*;\s*!?\s*\2\s*\{$/.exec(s))) return s.includes("!" + m[2]) ? `もしマップ ${m[3]} に ${m[4]} がなければ` : `もしマップ ${m[3]} に ${m[4]} があれば（値は ${m[1]}）`;
@@ -1015,9 +1275,17 @@ function goLine(line: string): string | null {
   if ((m = /^for\s+(\w+)\.Scan\(\)\s*\{$/.exec(s))) return `${m[1]} で入力を 1 行ずつ読んで、読めるあいだ繰り返します`;
   if ((m = /^for\s+(?:(\w+)\s*(?:,\s*(\w+))?\s*:?=\s*)?range\s+(.+?)\s*\{$/.exec(s))) {
     const src = m[3];
-    if (!m[1]) return `${cut(src, 16)} の中身の数だけ繰り返します`;
+    if (!m[1]) return /^<-|^ch\b|chan|^(done|quit|jobs|results)$|Chan$/.test(src) ? `チャネル ${cut(src, 16)} に値が届くたびに繰り返します（閉じられるまで。値は使わない）` : /^time\.Tick\(/.test(src) ? `${cut(src, 20)} の間かくで、ずっと繰り返します` : `${cut(src, 16)} の中身の数だけ繰り返します`;
     const kv = /^(map|m)\b/.test(src) || /Map$|map$/.test(src);
     if (m[1] === "_") return `${cut(src, 16)} の中身を 1 つずつ ${m[2]} に入れて繰り返します`;
+    // イテレーター（slices.All・maps.Keys・strings.Lines など。Go 1.23〜）は、出す値をそのまま受け取る
+    const it = /^(slices\.(All|Values|Backward|Chunk)|maps\.(All|Keys|Values)|strings\.(Lines|SplitSeq|SplitAfterSeq|FieldsSeq|FieldsFuncSeq)|bytes\.(Lines|SplitSeq|FieldsSeq))\(/.exec(src);
+    if (it) {
+      const pair = /^(slices\.(All|Backward)|maps\.All)\(/.test(src);
+      if (!m[2]) return `${cut(src, 24)} が順に出す${/^maps\.Keys/.test(src) ? "キー" : /^slices\.Chunk/.test(src) ? "ひとかたまり" : /Lines/.test(src) ? "行" : "値"}を 1 つずつ ${m[1]} に入れて繰り返します`;
+      if (pair) return `${cut(src, 24)} が順に出す${/^maps/.test(src) ? "キー" : "番号"}を ${m[1]}、中身を ${m[2]} に入れて繰り返します`;
+    }
+    if (!m[2] && /\(/.test(src) && !/^<-/.test(src)) return `${cut(src, 20)} の中身（スライスなら番号、イテレーターなら出す値）を 1 つずつ ${m[1]} に入れて繰り返します`;
     if (!m[2]) return /^<-|^ch\b|chan/.test(src) ? `チャネル ${src} から届く値を 1 つずつ ${m[1]} に入れて繰り返します（閉じられるまで）` : `${cut(src, 16)} の${kv ? "キー" : "番号"}を 1 つずつ ${m[1]} に入れて繰り返します`;
     return kv ? `${cut(src, 16)} のキーを ${m[1]}、値を ${m[2]} に入れて繰り返します` : `${cut(src, 16)} の番号（マップならキー）を ${m[1]}、中身を ${m[2]} に入れて 1 つずつ繰り返します`;
   }
@@ -1048,6 +1316,9 @@ const GO_PKG: Record<string, string> = {
   io: "読み書きの基本", "io/ioutil": "読み書きの便利な関数（古い）", log: "日時つきの表示（ログ）", unicode: "文字の種類（数字・英字など）", "unicode/utf8": "UTF-8 の文字",
   bytes: "バイト列の操作", regexp: "正規表現", "path/filepath": "ファイルの場所（パス）", context: "処理の取り消し・時間切れ", flag: "コマンドの引数（-n など）",
   "crypto/rand": "安全な乱数", reflect: "型や値を調べる", testing: "テスト", "container/heap": "優先度つきキュー", "container/list": "連結リスト",
+  cmp: "大小の比べ（Compare・Or）", iter: "イテレーター（for … range で回せる関数）", "log/slog": "形の決まったログ", unique: "同じ値を 1 つにまとめる",
+  uuid: "UUID（重ならない ID）を作る（Go 1.27〜）", "encoding/json/v2": "JSON の読み書き（新しい版）", "sync/atomic": "同時に動いても安全な数の操作",
+  "os/exec": "ほかのプログラムを動かす", "os/signal": "Ctrl+C などの合図を受け取る", "encoding/csv": "CSV の読み書き", "net/url": "URL の読み取り",
 };
 
 /** Go の代入（a := …・a, err := …・var a = …） */

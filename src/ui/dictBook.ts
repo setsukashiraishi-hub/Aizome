@@ -3,7 +3,7 @@
 import { EditorState, Compartment } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { LanguageDescription } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
+import { languages } from "../editor/languageList";
 import { h, clear } from "../core/dom";
 import { editorTheme, syntaxColors } from "../editor/theme";
 import { DICT_LANGUAGES, categories, dictLanguageFor, plainCode, removeUserEntry, searchDict, type DictHit } from "../dict";

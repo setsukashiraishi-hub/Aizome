@@ -138,6 +138,27 @@ JavaScript（.js・.mjs・.cjs）は、正規表現ではなく本物の文法�
 - 関数の説明・引数の説明は `src/editor/jsHelp.ts`、ひな形は `src/editor/jsSnippets.ts`
 - node で試す：`npx esbuild テスト.ts --bundle --platform=node --format=esm --outfile=x.mjs && node x.mjs`（`instrument.ts`・`check.ts`・`complete.ts` などは画面なしで試せます）
 
+## 言語の文法（src/lang）
+
+エディタの色分けと「書き方がおかしい」のチェックは、CodeMirror の言語パック（`@codemirror/lang-〇〇`）が使う Lezer の文法で読みます。もとの文法（`@lezer/〇〇`）が新しい書き方を読めなかったり、新しい版でまちがいが入ったりしたので、いくつかの言語は文法を写して直したものを使っています。
+
+| 言語 | もと | 直したところ（`// Aizome:` の行） |
+|---|---|---|
+| `go` | @lezer/go 1.0.3 | `for range n`（変数なし）・型引数つきの別名 |
+| `java` | @lezer/java 1.2.4 | `Map<String, List<Integer>>` の `>>`（1.2.0 から）・`new int[3][4]` と 3 次元以上（1.2.3 から）・ファイルにいきなり書く `void main()`（Java 25） |
+| `python` | @lezer/python 1.1.22 | `t"…"`・`except A, B:`（3.14）・型引数の初期値（3.13）・`*args: *Ts`・`a[*b]`・`case str():`・値のない `yield` |
+| `cpp` | @lezer/cpp 1.1.6 | `T v{1, 2, 3}`（3 つ以上で関数と読みちがえていた）・C23 の `typeof`・`if consteval`・`this` の引数・型引数つきのラムダ |
+| `php` | @lezer/php 1.0.6 | `readonly class`・`private(set)`（8.4）・`|>`・`clone($a, [...])`（8.5） |
+| `javascript` | @lezer/javascript 1.5.8 | `import … with { type: "json" }`・`import("…", { with: … })`・タプルの `b?: number`・`typeof import("…")`・`<in out T>` |
+| `css` | @lezer/css 1.3.9 | `if(media(width >= 600px): …)` |
+
+- `src/lang/〇〇/` に、文法（`〇〇.grammar`）・自分で読むトークン（`tokens.ts`）・色分け（`highlight.ts`）と、作ったもの（`parser.ts`・`parser.terms.ts`）があります。文法を変えたら `npm run grammar`（1 つだけなら `npm run grammar -- java`）で作り直して、`parser.ts` もコミットします
+- `vite.config.ts` の `resolve.alias` で、`@lezer/〇〇` の代わりにこの `parser.ts` を使います。`@codemirror/lang-〇〇` も、HTML の中の `<script>`・`<style>` も、PHP の中の HTML も、みな直した文法で読みます
+- Go と Python は、ひな形の説明を日本語にするため、言語の仕組みも写しています（`src/lang/go/index.ts`・`src/lang/python/index.ts`）。`src/editor/languageList.ts` で、`@codemirror/language-data` の一覧のその言語だけを取りかえます
+- もとの文法が新しくなったら：https://code.haverbeke.berlin/lezer/〇〇 （GitHub から移りました）の変更を見て、同じように写します。もとのテスト（`test/*.txt`）は、`@lezer/generator/dist/test.js` の `fileTests` で、写した文法でも全部通ることを確かめています
+- node で試すとき（esbuild）は、同じように `--alias:@lezer/java=./src/lang/java/parser.ts` などをつけます
+- C#・Kotlin・Swift・Ruby などは古い仕組み（StreamLanguage）の言語パックで、文法のまちがいは出しません。これらの「かっこ・引用符の閉じ忘れ」などは、自前のチェック（`src/editor/codeCheck.ts` の `lex`）が見ます。`"""` の文字列（Java・C#・Kotlin・Swift・Dart・Python）、Rust の `r#"…"#`、Swift の `#"…"#`、C# の `$"…{…}…"`、Python の `f"…{…}…"`（中に同じ引用符を書いてよい）もここで読みます
+
 ## ブロックでつくる（src/blocks）
 
 | ファイル | 役目 |
@@ -207,5 +228,6 @@ cd src-tauri && cargo check
 ## 気をつけること・残っていること
 
 - 配布版には電子署名が入っていないため、初回は Windows や Mac で確認画面が出ます。
+- `src/lang` の文法は写したものなので、`@lezer/〇〇` が新しくなっても自動では入りません。ときどき、もとの変更を見てください（「言語の文法」）。
 - `package-lock.json` と `Cargo.lock` をコミットしていません。ビルドのたびに依存パッケージの最新版が入るので、急に壊れたらまずここを疑ってください。
 - Actions に「Node.js 20 は非推奨」「ubuntu-latest が Ubuntu 26 に移る」という注意が出ています。いまは動いていますが、いつか `actions/checkout` などの版を上げる必要があります。

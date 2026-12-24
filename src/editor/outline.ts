@@ -122,7 +122,8 @@ function braceOutline(text: string, lang: CheckLang): OutlineItem[] {
   let funcDepth = -1;
   const matching = (i: number): number => {
     const want = toks[i].d;
-    for (let j = i + 1; j < toks.length; j++) if (toks[j].v === ")" && toks[j].d === want) return j;
+    const closer = toks[i].v === "[" ? "]" : ")";
+    for (let j = i + 1; j < toks.length; j++) if (toks[j].v === closer && toks[j].d === want) return j;
     return -1;
   };
   const prevSig = (i: number): Tok | undefined => toks[i - 1];
@@ -162,13 +163,20 @@ function braceOutline(text: string, lang: CheckLang): OutlineItem[] {
     const level = containers.length;
     const inClass = containers.some((c) => ["class", "struct", "interface", "enum"].includes(c.item.kind));
 
-    // Go の type Dog struct {
-    if (tk.v === "type" && lang === "go" && toks[i + 1]?.k === "id" && (toks[i + 2]?.v === "struct" || toks[i + 2]?.v === "interface")) {
-      const item: OutlineItem = { name: toks[i + 1].v, kind: toks[i + 2].v === "struct" ? "struct" : "interface", line: line(tk.from), level, detail: "" };
-      out.push(item);
-      pending = item;
-      i += 2;
-      continue;
+    // Go の type Dog struct { ／ type Stack[T any] struct {（型引数つき）
+    if (tk.v === "type" && lang === "go" && toks[i + 1]?.k === "id") {
+      let j = i + 2;
+      if (toks[j]?.v === "[") {
+        const close = matching(j);
+        if (close > 0) j = close + 1;
+      }
+      if (toks[j]?.v === "struct" || toks[j]?.v === "interface") {
+        const item: OutlineItem = { name: toks[i + 1].v, kind: toks[j].v === "struct" ? "struct" : "interface", line: line(tk.from), level, detail: "" };
+        out.push(item);
+        pending = item;
+        i = j;
+        continue;
+      }
     }
     // class / struct / namespace …
     const ck = CONTAINERS[tk.v];
@@ -195,13 +203,19 @@ function braceOutline(text: string, lang: CheckLang): OutlineItem[] {
       let receiver = "";
       if (tk.v === "func" && toks[j]?.v === "(") {
         const close = matching(j);
-        receiver = text.slice(toks[j].to, close >= 0 ? toks[close].from : toks[j].to).trim().split(/\s+/).pop()?.replace(/^\*/, "") ?? "";
+        // (s *Stack[K, V]) の [K, V] は名前に入れない
+        receiver = text.slice(toks[j].to, close >= 0 ? toks[close].from : toks[j].to).replace(/\[[^\]]*\]/g, "").trim().split(/\s+/).pop()?.replace(/^\*/, "") ?? "";
         j = close + 1;
       }
       const nameTok = toks[j];
       if (nameTok?.k !== "id") continue;
       let open = j + 1;
       if (toks[open]?.v === "<") while (open < toks.length && toks[open].v !== "(") open++;
+      // Go の型引数 func Map[T, U any](…)
+      if (toks[open]?.v === "[" && lang === "go") {
+        const closeT = matching(open);
+        if (closeT > 0) open = closeT + 1;
+      }
       if (toks[open]?.v !== "(") continue;
       const close = matching(open);
       const params = close > 0 ? text.slice(toks[open].from, toks[close].to) : "()";
@@ -231,6 +245,8 @@ function braceOutline(text: string, lang: CheckLang): OutlineItem[] {
     }
 
     if (NOT_FUNC.has(tk.v) || MODIFIERS.has(tk.v)) continue;
+    // Go の import ( … ) ・ const ( … ) ・ var ( … ) ・ type ( … ) は関数ではない
+    if (lang === "go" && (tk.v === "import" || tk.v === "const" || tk.v === "var" || tk.v === "type")) continue;
     const prev = prevSig(i);
     // C# のプロパティ  public int Hp { get; set; }
     if (inClass && toks[i + 1]?.v === "{" && (toks[i + 2]?.v === "get" || toks[i + 2]?.v === "set" || toks[i + 2]?.v === "init") && prev && (prev.k === "id" || prev.v === ">" || prev.v === "]" || prev.v === "?")) {

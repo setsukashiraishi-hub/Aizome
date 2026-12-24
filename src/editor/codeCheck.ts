@@ -291,19 +291,48 @@ export function lex(text: string, lang: CheckLang): Lexed {
       i = end;
       continue;
     }
+    // CSS の url(…)（引用符なし。data:image/png;base64,… の「;」などをかっこの中の区切りにしない）
+    if (lang === "css" && /^url\(\s*[^'"\s)]/i.test(text.slice(i, i + 6)) && !isId(text[i - 1] ?? " ")) {
+      const close = text.indexOf(")", i);
+      const end = close < 0 ? n : close + 1;
+      skipped.push([i, end]);
+      toks.push({ k: "num", v: "str", from: i, to: end, d: stack.length });
+      i = end;
+      continue;
+    }
     // 文字列
     let q = -1;
     let prefixLen = 0;
+    /** Swift の #"…"#・Rust の r#"…"# の「#」の数（閉じるときも同じ数） */
+    let hashes = 0;
+    /** \ を特別に扱わない文字列（Rust の r"…"・Swift の #"…"#） */
+    let rawPrefix = false;
+    /** Python の f"…"・t"…"（{ } の中に、同じ引用符の文字列を書いてよい。3.12〜） */
+    let fmt = false;
     if (py) {
-      const m = /^([rRbBuUfF]{0,2})(['"])/.exec(text.slice(i, i + 3));
+      // t"…" は Python 3.14 のテンプレート文字列
+      const m = /^([rRbBuUfFtT]{0,2})(['"])/.exec(text.slice(i, i + 3));
       if (m && (m[1] === "" || !isId(text[i - 1] ?? " "))) {
         q = i + m[1].length;
         prefixLen = m[1].length;
+        fmt = /[fFtT]/.test(m[1]);
       }
+    } else if (lang === "rust" && /^[bc]?r#*"/.test(text.slice(i, i + 40)) && !isId(text[i - 1] ?? " ")) {
+      const m = /^[bc]?r(#*)"/.exec(text.slice(i, i + 40))!;
+      hashes = m[1].length;
+      prefixLen = m[0].length - 1;
+      q = i + prefixLen;
+      rawPrefix = true;
+    } else if (lang === "swift" && c === "#" && /^#+"/.test(text.slice(i, i + 40))) {
+      hashes = /^(#+)"/.exec(text.slice(i, i + 40))![1].length;
+      prefixLen = hashes;
+      q = i + prefixLen;
+      rawPrefix = true;
     } else if (c === '"' || c === "`") {
       q = i;
-    } else if (lang === "csharp" && (c === "@" || c === "$") && /^[@$]{1,2}"/.test(text.slice(i, i + 3))) {
-      prefixLen = text[i + 1] === '"' ? 1 : 2;
+    } else if (lang === "csharp" && (c === "@" || c === "$") && /^(?:@\$|\$@|\$+|@)"/.test(text.slice(i, i + 12))) {
+      // @"…"・$"…"・$@"…"・$$"""…"""（C# 11 の生の文字列）
+      prefixLen = /^(?:@\$|\$@|\$+|@)/.exec(text.slice(i, i + 12))![0].length;
       q = i + prefixLen;
     } else if (c === "'") {
       // 1 文字（'a' '\n'）。Rust の 'a のような寿命は文字ではない
@@ -320,11 +349,22 @@ export function lex(text: string, lang: CheckLang): Lexed {
     }
     if (q >= 0 && prefixLen === q - i) {
       const quote = text[q];
-      const triple = py && text.slice(q, q + 3) === quote.repeat(3);
+      // 引用符 3 つ（以上）で囲む、何行にもわたる文字列：Python・Dart の '''・"""、
+      // Java のテキストブロック・C# の生の文字列（"""" のように 4 つ以上も）・Kotlin・Swift の """
+      let delim = 1;
+      if ((py || lang === "dart") && text.slice(q, q + 3) === quote.repeat(3)) delim = 3;
+      else if ((lang === "java" || lang === "csharp" || lang === "kotlin" || lang === "swift") && text.slice(q, q + 3) === '"""') {
+        delim = 3;
+        if (lang === "csharp") while (text[q + delim] === '"') delim++;
+      }
+      const triple = delim >= 3;
+      const closer = quote.repeat(delim) + "#".repeat(hashes);
+      // { } の中に式を書く文字列：Python の f"…"・t"…"、C# の $"…"（中の文字列の引用符で閉じたことにしない）
+      const holes = fmt || (lang === "csharp" && text.slice(i, q).includes("$") && !triple);
       const verbatim = lang === "csharp" && text.slice(i, q).includes("@");
-      // シェルの '…' は \ も文字のまま
-      const raw = quote === "`" || verbatim || ((lang === "shell" || lang === "powershell") && quote === "'");
-      let j = q + (triple ? 3 : 1);
+      // シェルの '…' は \ も文字のまま。C#・Kotlin の """…""" も \ を特別に扱わない
+      const raw = quote === "`" || verbatim || rawPrefix || (triple && (lang === "csharp" || lang === "kotlin")) || ((lang === "shell" || lang === "powershell") && quote === "'");
+      let j = q + delim;
       let closed = false;
       while (j < n) {
         const ch = text[j];
@@ -332,9 +372,29 @@ export function lex(text: string, lang: CheckLang): Lexed {
           j += 2;
           continue;
         }
-        if (triple) {
-          if (text.slice(j, j + 3) === quote.repeat(3)) {
-            j += 3;
+        // f"…" の { … } の中：中の文字列（同じ引用符でもよい）を飛ばして、対応する } まで
+        if (holes && ch === "{") {
+          if (text[j + 1] === "{") {
+            j += 2;
+            continue;
+          }
+          let depth = 1;
+          j++;
+          while (j < n && depth > 0) {
+            const cj = text[j];
+            if (cj === "{") depth++;
+            else if (cj === "}") depth--;
+            else if (cj === "'" || cj === '"') {
+              j++;
+              while (j < n && text[j] !== cj && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+            } else if (cj === "\n" && !triple) break;
+            j++;
+          }
+          continue;
+        }
+        if (triple || hashes) {
+          if (text.startsWith(closer, j)) {
+            j += closer.length;
             closed = true;
             break;
           }
@@ -352,7 +412,7 @@ export function lex(text: string, lang: CheckLang): Lexed {
         j++;
       }
       if (!closed) {
-        problems.push({ from: i, to: Math.max(i + 1, Math.min(j, n)), kind: "syntax", severity: "error", msg: "check.unclosedString", args: { q: triple ? quote.repeat(3) : quote }, fixes: [] });
+        problems.push({ from: i, to: Math.max(i + 1, Math.min(j, n)), kind: "syntax", severity: "error", msg: "check.unclosedString", args: { q: closer }, fixes: [] });
       }
       skipped.push([i, j]);
       toks.push({ k: "num", v: "str", from: i, to: j, d: stack.length });
@@ -389,9 +449,17 @@ export function lex(text: string, lang: CheckLang): Lexed {
       let k = stack.length;
       while (k > 0 && stack[k - 1].c !== "{") k--;
       const open = stack.slice(k);
-      const inFor = open.some((s) => s.c === "(" && s.prev === "for");
+      // ( の中に「;」を書いてよいところ：for (…; …; …)・C++17 の if (int x = f(); x > 0)・switch (…; …)・
+      // Java の try (var a = …; var b = …)・CSS の if(media(…): …; else: …)
+      const semiOk = (s: { c: string; prev: string }) =>
+        s.c === "(" && (s.prev === "for" || (lang === "cpp" && (s.prev === "if" || s.prev === "switch")) || (lang === "java" && s.prev === "try") || (lang === "css" && s.prev === "if"));
+      const inFor = open.some(semiOk);
       const head = open[0];
-      const blockHead = op === "{" && head.c === "(" && ["if", "while", "foreach", "switch", "catch", "using", "lock", "for"].includes(head.prev) && open.length === 1;
+      // 「is {」「= {」「, {」「const {」のような { は、式やパターンの中の { （C# の x is { Length: > 0 }・
+      // JavaScript の for (const { a } of xs) など）で、本体の始まりではない
+      const prevTok = toks[toks.length - 1];
+      const exprBrace = !!prevTok && ((prevTok.k === "op" && !")]".includes(prevTok.v)) || ["is", "and", "or", "not", "new", "with", "return", "in", "of", "typeof", "const", "let", "var", "await", "yield"].includes(prevTok.v));
+      const blockHead = op === "{" && !exprBrace && head.c === "(" && ["if", "while", "foreach", "switch", "catch", "using", "lock", "for"].includes(head.prev) && open.length === 1;
       if (op === ";" && !inFor && open.every((s) => s.c !== "{")) closeHere(toks[toks.length - 1]?.to ?? i, k);
       else if (blockHead) closeHere(toks[toks.length - 1]?.to ?? i, k);
     }
@@ -923,9 +991,17 @@ const CPP_HEADERS = mapOf([
 ]);
 const GO_PKGS: Record<string, string> = {
   fmt: "fmt", strings: "strings", strconv: "strconv", math: "math", os: "os", time: "time", sort: "sort", bufio: "bufio",
-  errors: "errors", rand: "math/rand", io: "io", sync: "sync", json: "encoding/json", http: "net/http", filepath: "path/filepath",
+  errors: "errors", rand: "math/rand/v2", io: "io", sync: "sync", json: "encoding/json", http: "net/http", filepath: "path/filepath",
   unicode: "unicode", bytes: "bytes", regexp: "regexp", utf8: "unicode/utf8", log: "log",
+  // 新しい Go（1.21〜1.27）でよく使うもの
+  slices: "slices", maps: "maps", cmp: "cmp", iter: "iter", context: "context", slog: "log/slog", unique: "unique", uuid: "uuid",
+  atomic: "sync/atomic", heap: "container/heap", list: "container/list", csv: "encoding/csv", base64: "encoding/base64",
+  hex: "encoding/hex", sha256: "crypto/sha256", url: "net/url", exec: "os/exec", signal: "os/signal", reflect: "reflect",
+  runtime: "runtime", bits: "math/bits", big: "math/big", path: "path", tabwriter: "text/tabwriter", template: "text/template",
+  utf16: "unicode/utf16", fs: "io/fs", embed: "embed", testing: "testing",
 };
+/** 古い math/rand だけにある関数（これを使っていたら math/rand、それ以外は新しい math/rand/v2） */
+const GO_RAND_V1 = /^(Intn|Int63n?|Int31n?|Seed|Read|NewSource|ExpFloat64n?)$/;
 const RUST = mapOf([
   ["std::collections", "HashMap HashSet BTreeMap BTreeSet VecDeque BinaryHeap"],
   ["std::cmp", "Ordering Reverse"],
@@ -980,9 +1056,16 @@ function ruleFor(lang: CheckLang, name: string, toks: Tok[], i: number): ImportR
   }
   if (lang === "go") {
     if (prev === "." || next !== ".") return null;
-    const pkg = GO_PKGS[name];
+    let pkg = GO_PKGS[name];
     if (!pkg) return null;
-    return { line: `"${pkg}"`, has: (t) => new RegExp(`(^|\\s|\\()(\\w+\\s+)?"${pkg.replace(/\//g, "\\/")}"`, "m").test(goImportBlock(t)) };
+    // rand.Intn（古い書き方）なら math/rand、rand.IntN なら math/rand/v2
+    if (name === "rand" && GO_RAND_V1.test(toks[i + 2]?.v ?? "")) pkg = "math/rand";
+    // math/rand と math/rand/v2 は、どちらかがあれば足さない
+    const alts = name === "rand" ? ["math/rand", "math/rand/v2", "crypto/rand"] : [pkg];
+    return {
+      line: `"${pkg}"`,
+      has: (t) => alts.some((p) => new RegExp(`(^|\\s|\\()(\\w+\\s+)?"${p.replace(/\//g, "\\/")}"`, "m").test(goImportBlock(t))),
+    };
   }
   if (lang === "rust") {
     if (prev === "::") return null;
@@ -1141,6 +1224,8 @@ export function pythonIndentProblems(text: string, lexed: Lexed): Problem[] {
     const first = toks[ti];
     if (!first || first.from >= start + raw.length + 1) continue;
     if (first.d > 0) continue;
+    // 「):」のように閉じかっこで始まる行も、前の文の続き
+    if (first.k === "op" && ")]}".includes(first.v)) continue;
     if (i > 0 && /\\\s*$/.test(lines[i - 1])) continue;
     const lead = /^[ \t]*/.exec(raw)![0];
     const ind = lead.replace(/\t/g, "    ").length;
@@ -1175,7 +1260,9 @@ export function pythonIndentProblems(text: string, lexed: Lexed): Problem[] {
     }
     // 「:」を忘れた行（そちらは別に知らせる）も、次の行の字下げは正しいとみなす
     const blockKw = /^(if|elif|else|for|while|def|class|try|except|finally|with|async|match|case)\b/.test(body);
-    const isHeader = blockKw && ((lastTok.v === ":" && lastTok.d === 0) || !colonInside);
+    // match・case は、変数の名前にも使える（match = 3）。行の終わりが「:」のときだけ、ブロックの始まり
+    const soft = /^(match|case)\b/.test(body);
+    const isHeader = blockKw && ((lastTok.v === ":" && lastTok.d === 0) || (!colonInside && !soft));
     if (isHeader) headerPending = true;
   }
   return out;
@@ -1232,6 +1319,14 @@ export function bracePunctProblems(text: string, lang: CheckLang, lexed: Lexed):
       for (let k = i + 2; k < toks.length; k++) {
         const x = toks[k];
         if (x.v === ")" && x.d === base - 1) break;
+        // C++：if (int x = f(); x > 0)・if (auto it = m.find(k); …) のように、変数を作るのはよい（C++17）
+        if (lang === "cpp" && x.v === "=" && x.d === base) {
+          const before = toks.slice(i + 2, k);
+          const last = before[before.length - 1];
+          const prev2 = before[before.length - 2];
+          const decl = before.length >= 2 && last?.k === "id" && !!prev2 && (prev2.k === "id" || ["*", "&", "&&", ">", "]"].includes(prev2.v));
+          if (decl) break;
+        }
         if (x.v === "=" && x.d === base) {
           out.push({ from: x.from, to: x.to, kind: "syntax", severity: lang === "c" || lang === "cpp" ? "warning" : "error", msg: "check.assignInIf", fixes: [{ label: "check.fix.replace", args: { c: "==" }, changes: [{ from: x.from, to: x.to, insert: "==" }] }] });
           break;
@@ -1240,7 +1335,9 @@ export function bracePunctProblems(text: string, lang: CheckLang, lexed: Lexed):
     }
     // 行の終わりのトークンか
     const next = toks[i + 1];
-    const endOfLine = !next || lineOf[i + 1] !== lineOf[i];
+    // 何行にもわたる文字列（Java のテキストブロック・C# の """…""" など）は、終わりの行で比べる
+    const multiLine = tk.k === "num" && tk.v === "str" && text.slice(tk.from, tk.to).includes("\n");
+    const endOfLine = !next || (multiLine ? text.slice(tk.to, next.from).includes("\n") : lineOf[i + 1] !== lineOf[i]);
     if (!endOfLine) continue;
     if (paren > 0 || braceKinds[braceKinds.length - 1]) continue;
     const endsValue = tk.k === "id" || tk.k === "num" || tk.v === ")" || tk.v === "]" || tk.v === "++" || tk.v === "--" || (tk.v === ">" && false);
